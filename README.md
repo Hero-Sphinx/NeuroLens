@@ -55,7 +55,9 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► band power
   - the decoder test: what the volunteer is imagining vs what the decoder guesses, with a running score;
   - a C3 vs C4 meter: the change in mu + beta power from rest, live and averaged per hand, so you
     can watch the opposite side drop more (C3 in orange for the right hand, C4 in purple for the left);
-  - live bars for the five brain-wave bands.
+  - live bars for the five brain-wave bands;
+  - a scale switch: **Auto zoom** (each row fits its own wave) or a **fixed ±50/100/200 µV** for every
+    row, so a quieter wave really looks smaller.
 
   It works on phones too.
 
@@ -146,6 +148,11 @@ and band power), week 3 (real EEG with labels), week 4 (the decoder, on desktop 
 
 New to EEG? [`docs/brain-waves-cheat-sheet.pdf`](docs/brain-waves-cheat-sheet.pdf) explains what each
 wave means, in plain English.
+
+## Author
+
+Built by **Abdullahi Salami** ([@Hero-Sphinx](https://github.com/Hero-Sphinx)), a software developer
+working where software meets the brain: EEG, brain-computer interfaces and medical software.
 
 ## Data credit
 
