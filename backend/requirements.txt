@@ -1,6 +1,7 @@
 brainflow==5.24.0
 fastapi==0.165.0
 httpx==0.29.0
+mne==1.13.2
 numpy==2.5.5
 pytest==9.2.0
 scipy==1.18.1
