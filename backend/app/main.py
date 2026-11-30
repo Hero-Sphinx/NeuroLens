@@ -20,17 +20,15 @@ from fastapi.staticfiles import StaticFiles
 import numpy as np
 
 from .decoder import TEST_RUN, Decoder, TrialReferee, train_for_subject
-from .dsp import StreamFilter, band_power_uv2, band_powers
+from .dsp import StreamFilter, band_powers
 from .eeg_source import EEGSource
+from .hand_areas import HANDS, HandAreaMeter
 from .playback import PlaybackSource, load_physionet
 
 TICK_SECONDS = 0.04          # 25 updates per second: smooth to the eye, light on the network
 BAND_WINDOW_SECONDS = 2      # band power looks at the last 2 seconds of clean signal
 BAND_EVERY_TICKS = 6         # ...and is re-measured about 4 times a second
-
-
 VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
-MOTOR_BAND_HZ = (8.0, 30.0)  # mu + beta: the rhythms that quieten when a hand moves or is imagined
 
 # Volunteer 7 is the default demo because the decoder reads them well (93% on an unseen run).
 # Across volunteers 1-10 the average is about 66%; see docs/decoder-results.md.
@@ -82,8 +80,10 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
     c3, c4 = (names.index(ch) if ch in names else None for ch in ("C3", "C4"))
     clean = StreamFilter(rate, n)
     referee = TrialReferee(decoder) if decoder else None
+    meter = HandAreaMeter(rate) if c3 is not None and c4 is not None else None
     window = np.zeros((n, 0))
     tick = 0
+    cue, cue_age, cue_counted = None, 0, False   # what the person is doing, for how many samples
     while True:
         await asyncio.sleep(TICK_SECONDS)
         samples = source.read()
@@ -94,6 +94,19 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
         tick += 1
         marker = source.marker()
         verdict = referee.update(marker, samples.shape[1], window) if referee else None
+        if marker != cue:
+            cue, cue_age, cue_counted = marker, 0, False
+        cue_age += samples.shape[1]
+        band_tick = tick % BAND_EVERY_TICKS == 0 and window.shape[1] >= rate
+        full_window = window.shape[1] >= rate * BAND_WINDOW_SECONDS
+        motor_power = meter.power(window[[c3, c4]]) if meter and (band_tick or not cue_counted) else None
+        if meter and full_window and cue_age >= rate * BAND_WINDOW_SECONDS:
+            # The whole 2-second window now lies inside this cue.
+            if cue == "rest" and band_tick:
+                meter.observe_rest(motor_power)
+            elif cue in HANDS and not cue_counted and cue_age >= rate * 2.5:
+                meter.add_trial(cue, meter.power(window[[c3, c4], -rate * BAND_WINDOW_SECONDS:]))
+                cue_counted = True
         if not hub.clients:
             continue
         frame: dict = {"samples": filtered.round(2).tolist()}
@@ -102,12 +115,15 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
         if verdict:
             frame["trial"] = verdict
             frame["score"] = {"correct": referee.correct, "total": referee.total, "recent": referee.recent}
-        if tick % BAND_EVERY_TICKS == 0 and window.shape[1] >= rate:
+        if band_tick:
             # Average over all channels: one simple "brain state" summary for the bars.
             frame["bands"] = {k: round(float(v.mean()), 4) for k, v in band_powers(window, rate).items()}
-            if c3 is not None and c4 is not None:
-                power = band_power_uv2(window[[c3, c4]], rate, MOTOR_BAND_HZ)
-                frame["motor"] = {"C3": round(float(power[0]), 2), "C4": round(float(power[1]), 2)}
+            if meter:
+                frame["motor"] = {"C3": round(float(motor_power[0]), 2), "C4": round(float(motor_power[1]), 2)}
+                change = meter.change(motor_power)
+                if change is not None:                 # recordings only: needs rest periods to compare with
+                    frame["motor"]["change"] = {"C3": round(float(change[0]), 1), "C4": round(float(change[1]), 1)}
+                    frame["motor"]["averages"] = meter.averages()
             if referee and window.shape[1] >= referee.trial_samples:
                 g = decoder.guess(window[:, -referee.trial_samples:])
                 frame["guess"] = {"label": g.label, "confidence": g.confidence}
