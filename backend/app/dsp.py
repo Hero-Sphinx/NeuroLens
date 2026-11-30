@@ -69,3 +69,11 @@ def band_powers(window: np.ndarray, sampling_rate: int) -> dict[str, np.ndarray]
     total = np.where(total > 0, total, 1.0)           # silence: avoid dividing by zero
     return {name: psd[..., (freqs >= f0) & (freqs < f1)].sum(axis=-1) / total
             for name, (f0, f1) in BANDS.items()}
+
+
+def band_power_uv2(window: np.ndarray, sampling_rate: int, band: tuple[float, float]) -> np.ndarray:
+    """Absolute power (uV^2) in one band, per channel. Used to compare C3 with C4 directly."""
+    nperseg = min(sampling_rate, window.shape[-1])
+    freqs, psd = signal.welch(window, fs=sampling_rate, nperseg=nperseg, axis=-1)
+    keep = (freqs >= band[0]) & (freqs < band[1])
+    return psd[..., keep].sum(axis=-1) * (freqs[1] - freqs[0])
