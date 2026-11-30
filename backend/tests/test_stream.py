@@ -50,3 +50,16 @@ def test_websocket_pushes_eeg_frames():
         frame = ws.receive_json()
     assert len(frame["samples"]) == 16
     assert len(frame["samples"][0]) > 0
+
+
+def test_websocket_sends_clean_signal_and_band_powers():
+    with TestClient(app) as client, client.websocket_connect("/ws/eeg") as ws:
+        frames = [ws.receive_json() for _ in range(60)]   # about 2.4 seconds
+    bands = [f["bands"] for f in frames if "bands" in f]
+    assert bands, "band powers should arrive a few times a second"
+    assert set(bands[-1]) == {"delta", "theta", "alpha", "beta", "gamma"}
+    assert abs(sum(bands[-1].values()) - 1) < 0.01
+    # The high-pass filter centres every channel near zero (raw synthetic channels sit 10-190 µV off).
+    # Look at a full second: one 40 ms chunk catches only part of a wave, so its mean isn't zero.
+    last_second = [sum((f["samples"][c] for f in frames[-25:]), []) for c in range(16)]
+    assert all(abs(sum(ch) / len(ch)) < 5 for ch in last_second)

@@ -16,9 +16,14 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+import numpy as np
+
+from .dsp import StreamFilter, band_powers
 from .eeg_source import EEGSource
 
 TICK_SECONDS = 0.04          # 25 updates per second: smooth to the eye, light on the network
+BAND_WINDOW_SECONDS = 2      # band power looks at the last 2 seconds of clean signal
+BAND_EVERY_TICKS = 6         # ...and is re-measured about 4 times a second
 VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
 
 
@@ -44,11 +49,27 @@ class Hub:
 
 
 async def pump(source: EEGSource, hub: Hub) -> None:
+    """Read, clean, measure, broadcast. Filtering happens even with no viewers,
+    so the filter's memory stays continuous when someone connects."""
+    rate, n = source.info.sampling_rate, len(source.info.channel_names)
+    clean = StreamFilter(rate, n)
+    window = np.zeros((n, 0))
+    tick = 0
     while True:
         await asyncio.sleep(TICK_SECONDS)
         samples = source.read()
-        if samples.shape[1] and hub.clients:
-            hub.publish({"samples": samples.round(2).tolist()})
+        if not samples.shape[1]:
+            continue
+        filtered = clean.apply(samples)
+        window = np.hstack([window, filtered])[:, -rate * BAND_WINDOW_SECONDS:]
+        tick += 1
+        if not hub.clients:
+            continue
+        frame: dict = {"samples": filtered.round(2).tolist()}
+        if tick % BAND_EVERY_TICKS == 0 and window.shape[1] >= rate:
+            # Average over all channels: one simple "brain state" summary for the bars.
+            frame["bands"] = {k: round(float(v.mean()), 4) for k, v in band_powers(window, rate).items()}
+        hub.publish(frame)
 
 
 @asynccontextmanager
