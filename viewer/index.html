@@ -62,6 +62,16 @@
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 6px; vertical-align: middle; background: var(--accent-2); }
   .legend span.c3::before { background: var(--right); height: 3px; }
   .legend span.c4::before { background: var(--left); height: 3px; }
+  .tools { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .zoom { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 2px; background: var(--card); }
+  .zoom button {
+    font: 500 12px Inter, sans-serif; color: var(--quiet); background: none; border: 0;
+    padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  }
+  .zoom button[aria-pressed="true"] { background: var(--line); color: var(--ink); }
+  .zoom button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #zoom-help { font-size: 12px; color: var(--faint); margin: 6px 16px 0; }
+  footer a { color: var(--quiet); }
   canvas { display: block; width: 100%; height: calc(100vh - 150px); min-height: 420px; }
 
   aside { display: flex; flex-direction: column; gap: 16px; }
@@ -152,8 +162,17 @@
         <h2>Live EEG</h2>
         <p class="hint">Last 5 seconds · filtered 1 Hz high-pass + 60 Hz notch · µV</p>
       </div>
-      <div class="legend"><span class="c3">C3 · right-hand area</span><span class="c4">C4 · left-hand area</span><span>other electrodes</span></div>
+      <div class="tools">
+        <div class="legend"><span class="c3">C3 · right-hand area</span><span class="c4">C4 · left-hand area</span><span>other electrodes</span></div>
+        <div class="zoom" role="group" aria-label="Wave scale">
+          <button type="button" data-scale="auto" aria-pressed="true">Auto zoom</button>
+          <button type="button" data-scale="50" aria-pressed="false">±50 µV</button>
+          <button type="button" data-scale="100" aria-pressed="false">±100 µV</button>
+          <button type="button" data-scale="200" aria-pressed="false">±200 µV</button>
+        </div>
+      </div>
     </div>
+    <p id="zoom-help">Auto zoom: every row fills its space, so the ±µV label tells you the real size.</p>
     <canvas id="scope"></canvas>
   </section>
 
@@ -196,7 +215,7 @@
   </aside>
 </main>
 
-<footer><span id="credit">…</span> · For research and education. Not a medical device.</footer>
+<footer>Built by Abdullahi Salami · <a href="https://github.com/Hero-Sphinx/NeuroLens">github.com/Hero-Sphinx/NeuroLens</a> · <span id="credit">…</span> · For research and education. Not a medical device.</footer>
 <script src="viewer.js"></script>
 </body>
 </html>

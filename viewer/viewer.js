@@ -15,6 +15,28 @@ let rate = 250;
 let buffers = [];   // one Float32Array per channel
 let writePos = 0;   // where the next sample goes (shared by all channels)
 
+// ---------- Wave scale ----------
+// "auto": each row zooms to fit its own wave (shape is easy to see, but quiet and loud look the same).
+// A number: every row uses the same ±µV, so a quieter wave really LOOKS smaller.
+let fixedScale = null;
+const ZOOM_HELP = {
+  auto: "Auto zoom: every row fills its space, so the ±µV label tells you the real size.",
+  fixed: (uv) => `Fixed ±${uv} µV on every row: quieter waves look smaller, and anything bigger is cut off at the edge.`,
+};
+for (const btn of document.querySelectorAll(".zoom button")) {
+  btn.addEventListener("click", () => {
+    const v = btn.dataset.scale;
+    fixedScale = v === "auto" ? null : Number(v);
+    for (const b of document.querySelectorAll(".zoom button")) b.setAttribute("aria-pressed", String(b === btn));
+    $("zoom-help").textContent = fixedScale ? ZOOM_HELP.fixed(fixedScale) : ZOOM_HELP.auto;
+    try { localStorage.setItem("neurolens.scale", v); } catch {}
+  });
+}
+try {
+  const saved = localStorage.getItem("neurolens.scale");
+  document.querySelector(`.zoom button[data-scale="${saved}"]`)?.click();
+} catch {}
+
 // ---------- Brain-wave bands ----------
 const BANDS = [
   ["delta", "1–4 Hz", "Deep sleep · when awake: mostly blinks and movement", "#7c9cff"],
@@ -244,7 +266,8 @@ function draw() {
     mean /= size;
     let peak = 1e-6;
     for (let i = 0; i < size; i++) peak = Math.max(peak, Math.abs(buf[i] - mean));
-    const scale = (rowH * 0.4) / peak;
+    // Auto: the biggest swing fills 80% of half a row. Fixed: ±fixedScale µV fills the whole half row.
+    const scale = fixedScale ? (rowH * 0.5) / fixedScale : (rowH * 0.4) / peak;
     const mid = top + rowH * c + rowH / 2;
     const motorStyle = MOTOR[names[c]];
     const isMotor = Boolean(motorStyle);
@@ -263,6 +286,10 @@ function draw() {
     ctx.strokeStyle = isMotor ? motorStyle.line : c % 2 ? "#7c9cff" : "#8fb0ff";
     ctx.globalAlpha = isMotor ? 1 : 0.8;
     ctx.lineWidth = isMotor ? 1.4 : 1;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(labelW, mid - rowH / 2, plotW, rowH);   // keep big waves inside their own row
+    ctx.clip();
     ctx.beginPath();
     for (let i = 0; i < size; i++) {
       const v = buf[(writePos + i) % size] - mean;   // oldest sample first, newest on the right
@@ -271,6 +298,7 @@ function draw() {
       i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
     }
     ctx.stroke();
+    ctx.restore();
     ctx.globalAlpha = 1;
   });
   requestAnimationFrame(draw);
