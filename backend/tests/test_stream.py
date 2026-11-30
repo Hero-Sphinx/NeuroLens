@@ -63,3 +63,18 @@ def test_websocket_sends_clean_signal_and_band_powers():
     # Look at a full second: one 40 ms chunk catches only part of a wave, so its mean isn't zero.
     last_second = [sum((f["samples"][c] for f in frames[-25:]), []) for c in range(16)]
     assert all(abs(sum(ch) / len(ch)) < 5 for ch in last_second)
+
+
+def test_physionet_mode_streams_real_eeg_with_labels(monkeypatch):
+    from app.playback import DATA_DIR
+    if not (DATA_DIR / "MNE-eegbci-data").exists():
+        import pytest
+        pytest.skip("PhysioNet data not downloaded")
+    monkeypatch.setenv("NEUROLENS_SOURCE", "physionet")
+    with TestClient(app) as client:
+        info = client.get("/api/info").json()
+        with client.websocket_connect("/ws/eeg") as ws:
+            frame = ws.receive_json()
+    assert info["sampling_rate"] == 160 and "C3" in info["channels"]
+    assert info["board"].startswith("PhysioNet")
+    assert frame["marker"] in {"rest", "left", "right"}

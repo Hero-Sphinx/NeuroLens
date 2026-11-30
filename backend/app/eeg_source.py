@@ -75,3 +75,7 @@ class EEGSource:
         """
         data = self._board.get_board_data()
         return data[self._eeg_rows]
+
+    def marker(self) -> str | None:
+        """A live headset doesn't know what the person is doing, so there is no label."""
+        return None

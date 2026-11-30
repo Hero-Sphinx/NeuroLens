@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -20,10 +21,19 @@ import numpy as np
 
 from .dsp import StreamFilter, band_powers
 from .eeg_source import EEGSource
+from .playback import PlaybackSource, load_physionet
 
 TICK_SECONDS = 0.04          # 25 updates per second: smooth to the eye, light on the network
 BAND_WINDOW_SECONDS = 2      # band power looks at the last 2 seconds of clean signal
 BAND_EVERY_TICKS = 6         # ...and is re-measured about 4 times a second
+
+
+def make_source() -> EEGSource | PlaybackSource:
+    """NEUROLENS_SOURCE=physionet replays real EEG; anything else uses BrainFlow's synthetic board."""
+    if os.environ.get("NEUROLENS_SOURCE", "synthetic").lower() == "physionet":
+        return load_physionet(int(os.environ.get("NEUROLENS_SUBJECT", "1")),
+                              int(os.environ.get("NEUROLENS_RUN", "4")))
+    return EEGSource()
 VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
 
 
@@ -48,7 +58,7 @@ class Hub:
             q.put_nowait(frame)
 
 
-async def pump(source: EEGSource, hub: Hub) -> None:
+async def pump(source: EEGSource | PlaybackSource, hub: Hub) -> None:
     """Read, clean, measure, broadcast. Filtering happens even with no viewers,
     so the filter's memory stays continuous when someone connects."""
     rate, n = source.info.sampling_rate, len(source.info.channel_names)
@@ -66,6 +76,8 @@ async def pump(source: EEGSource, hub: Hub) -> None:
         if not hub.clients:
             continue
         frame: dict = {"samples": filtered.round(2).tolist()}
+        if (marker := source.marker()) is not None:
+            frame["marker"] = marker              # rest / left / right, recordings only
         if tick % BAND_EVERY_TICKS == 0 and window.shape[1] >= rate:
             # Average over all channels: one simple "brain state" summary for the bars.
             frame["bands"] = {k: round(float(v.mean()), 4) for k, v in band_powers(window, rate).items()}
@@ -74,7 +86,7 @@ async def pump(source: EEGSource, hub: Hub) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    source = EEGSource()
+    source = make_source()
     source.start()
     hub = Hub()
     app.state.source, app.state.hub = source, hub
