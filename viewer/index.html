@@ -4,48 +4,174 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NeuroLens · Live EEG</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 <style>
-  :root { --bg:#05070d; --panel:#0b1020; --ink:#e9eef9; --quiet:#8fa3c7; --accent:#7fb2ff; }
+  :root {
+    --bg: #060a14; --card: #0c1324; --card-2: #101a31; --line: #1a2643;
+    --ink: #eaf0fb; --quiet: #8b9bbd; --faint: #56668a;
+    --accent: #6ee7f9; --accent-2: #7c9cff;
+    --left: #b794ff; --right: #ffb86b; --good: #5ee6a0; --bad: #ff6b81;
+    --mono: "JetBrains Mono", ui-monospace, monospace;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font-family:'Segoe UI',system-ui,sans-serif; }
-  header { display:flex; justify-content:space-between; align-items:baseline; padding:14px 20px; border-bottom:1px solid #16203a; }
-  h1 { margin:0; font-size:18px; font-weight:600; letter-spacing:.5px; }
-  h1 b { color:var(--accent); }
-  #status { font-size:13px; color:var(--quiet); }
-  #status.live { color:#6be3a0; }
-  #marker { font-size:14px; font-weight:600; padding:5px 14px; border-radius:999px; background:#16203a; color:var(--quiet); }
-  #marker[hidden] { display:none; }
-  #marker.left { background:#2a1f4d; color:#c7a6ff; }
-  #marker.right { background:#3d2a12; color:#ffc27a; }
-  main { padding:12px 20px; display:grid; grid-template-columns:1fr 260px; gap:12px; }
-  canvas { width:100%; height:calc(100vh - 110px); background:var(--panel); border-radius:10px; display:block; }
-  #bands { background:var(--panel); border-radius:10px; padding:14px 16px; }
-  #bands h2 { margin:0 0 4px; font-size:14px; font-weight:600; }
-  #bands p { margin:0 0 14px; font-size:12px; color:var(--quiet); }
-  .band { margin-bottom:12px; }
-  .band .row { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
-  .band .row span:last-child { color:var(--quiet); font-variant-numeric:tabular-nums; }
-  .band small { display:block; font-size:11px; color:var(--quiet); margin-top:3px; }
-  .bar { height:8px; background:#16203a; border-radius:4px; overflow:hidden; }
-  .bar i { display:block; height:100%; width:0; background:var(--accent); border-radius:4px; transition:width .25s; }
-  @media (max-width:760px) { main { grid-template-columns:1fr; padding:12px 16px; } canvas { height:60vh; } }
-  footer { padding:0 20px 10px; font-size:12px; color:var(--quiet); }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); }
+  body {
+    font: 14px/1.45 Inter, "Segoe UI", system-ui, sans-serif;
+    background:
+      radial-gradient(900px 500px at 85% -10%, rgba(124,156,255,.10), transparent 60%),
+      radial-gradient(700px 400px at -10% 110%, rgba(110,231,249,.07), transparent 60%),
+      var(--bg);
+    min-height: 100vh;
+  }
+
+  header {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 14px 24px; border-bottom: 1px solid var(--line);
+    background: rgba(6,10,20,.7); backdrop-filter: blur(8px);
+    position: sticky; top: 0; z-index: 2;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand svg { width: 30px; height: 30px; }
+  .brand h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: .2px; }
+  .brand h1 b { color: var(--accent); font-weight: 700; }
+  .chip {
+    font-size: 12px; color: var(--quiet); padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--card); white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; max-width: 60vw;
+  }
+  .spacer { flex: 1; }
+  #status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--quiet); }
+  #status i { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  #status.live { color: var(--good); }
+  #status.live i { background: var(--good); box-shadow: 0 0 0 0 rgba(94,230,160,.6); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(94,230,160,0); } 100% { box-shadow: 0 0 0 0 rgba(94,230,160,0); } }
+
+  main {
+    display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px;
+    padding: 16px 24px; max-width: 1600px; margin: 0 auto;
+  }
+  .card { background: linear-gradient(180deg, var(--card-2), var(--card)); border: 1px solid var(--line); border-radius: 16px; }
+  .card h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--quiet); }
+  .card .hint { margin: 4px 0 0; font-size: 12px; color: var(--faint); }
+  .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 14px 16px 0; flex-wrap: wrap; }
+
+  .scope { display: flex; flex-direction: column; min-height: 0; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--quiet); }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 6px; vertical-align: middle; background: var(--accent-2); }
+  .legend span.motor::before { background: var(--accent); height: 3px; }
+  canvas { display: block; width: 100%; height: calc(100vh - 150px); min-height: 420px; }
+
+  aside { display: flex; flex-direction: column; gap: 16px; }
+  aside .card { padding: 16px; }
+
+  /* Decoder */
+  #decoder[hidden] { display: none; }
+  .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  .vs > div { background: rgba(255,255,255,.02); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .vs small { display: block; font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .4px; }
+  .vs strong { display: block; font-size: 20px; font-weight: 700; margin-top: 2px; }
+  .left { color: var(--left); } .right { color: var(--right); } .rest { color: var(--quiet); }
+  .conf { height: 6px; margin-top: 8px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .conf i { display: block; height: 100%; width: 50%; background: var(--accent); transition: width .3s; }
+  .score { display: flex; align-items: baseline; gap: 8px; margin-top: 14px; }
+  .score b { font: 600 28px var(--mono); }
+  .score span { color: var(--quiet); font-size: 12px; }
+  .dots { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; min-height: 12px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; }
+  .dots i.ok { background: var(--good); } .dots i.no { background: var(--bad); }
+  .model { margin: 12px 0 0; font-size: 12px; color: var(--faint); }
+
+  /* C3 vs C4 */
+  .side { display: grid; grid-template-columns: 34px 1fr 64px; align-items: center; gap: 10px; margin-top: 12px; }
+  .side b { font: 600 13px var(--mono); }
+  .side .track { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+  .side .track i { display: block; height: 100%; width: 0; border-radius: 5px; transition: width .35s; }
+  #c3bar { background: var(--right); } #c4bar { background: var(--left); }
+  .side em { font: 500 12px var(--mono); color: var(--quiet); font-style: normal; text-align: right; }
+  .side small { grid-column: 2 / 4; margin-top: -6px; font-size: 11px; color: var(--faint); }
+  #quiet { margin: 12px 0 0; font-size: 13px; color: var(--quiet); }
+  #quiet b { font-weight: 600; }
+
+  /* Bands */
+  .band { margin-top: 12px; }
+  .band .row { display: flex; justify-content: space-between; font-size: 13px; }
+  .band .row em { font: 500 12px var(--mono); color: var(--quiet); font-style: normal; }
+  .band .row span b { font-weight: 600; }
+  .band .row span small { color: var(--faint); margin-left: 6px; font-size: 11px; }
+  .band .track { height: 8px; margin-top: 5px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .band .track i { display: block; height: 100%; width: 0; border-radius: 4px; transition: width .35s; }
+  .band p { margin: 3px 0 0; font-size: 11px; color: var(--faint); }
+
+  footer { padding: 4px 24px 18px; font-size: 12px; color: var(--faint); max-width: 1600px; margin: 0 auto; }
+
+  @media (max-width: 900px) {
+    header { padding: 12px 16px; }
+    main { grid-template-columns: 1fr; padding: 12px 16px; }
+    canvas { height: 62vh; min-height: 360px; }
+    footer { padding: 4px 16px 18px; }
+    .chip { max-width: 100%; order: 3; flex-basis: 100%; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Neuro<b>Lens</b> · live EEG</h1>
-  <span id="marker" hidden></span>
-  <span id="status">connecting…</span>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#6ee7f9"/><stop offset="1" stop-color="#7c9cff"/></linearGradient></defs>
+      <circle cx="16" cy="16" r="13" fill="none" stroke="url(#g)" stroke-width="2.2"/>
+      <path d="M6 17h4l2-5 3 10 3-12 2.5 7H26" fill="none" stroke="url(#g)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h1>Neuro<b>Lens</b></h1>
+  </div>
+  <span class="chip" id="source">connecting…</span>
+  <span class="spacer"></span>
+  <span id="status"><i></i><span id="status-text">connecting…</span></span>
 </header>
+
 <main>
-  <canvas id="scope"></canvas>
-  <section id="bands">
-    <h2>Brain-wave bands</h2>
-    <p>Share of the signal in each band, last 2 seconds, all channels</p>
+  <section class="card scope">
+    <div class="card-head">
+      <div>
+        <h2>Live EEG</h2>
+        <p class="hint">Last 5 seconds · filtered 1 Hz high-pass + 60 Hz notch · µV</p>
+      </div>
+      <div class="legend"><span class="motor">hand areas (C3, C4)</span><span>other electrodes</span></div>
+    </div>
+    <canvas id="scope"></canvas>
   </section>
+
+  <aside>
+    <section class="card" id="decoder" hidden>
+      <h2>Mind-reading test</h2>
+      <p class="hint">The volunteer imagines a hand. The decoder only sees brain waves and guesses which one.</p>
+      <div class="vs">
+        <div><small>Volunteer is</small><strong id="truth" class="rest">Resting</strong></div>
+        <div><small>Decoder guesses</small><strong id="guess" class="rest">…</strong><div class="conf"><i id="conf"></i></div></div>
+      </div>
+      <div class="score"><b id="score">0/0</b><span id="score-pct">trials guessed right</span></div>
+      <div class="dots" id="dots" aria-label="Recent trials: green right, red wrong"></div>
+      <p class="model" id="model"></p>
+    </section>
+
+    <section class="card">
+      <h2>Hand areas · mu + beta power</h2>
+      <p class="hint">Imagining a hand makes the opposite side go quieter.</p>
+      <div class="side"><b>C3</b><div class="track"><i id="c3bar"></i></div><em id="c3val">–</em><small>left side · right-hand area</small></div>
+      <div class="side"><b>C4</b><div class="track"><i id="c4bar"></i></div><em id="c4val">–</em><small>right side · left-hand area</small></div>
+      <p id="quiet">Waiting for data…</p>
+    </section>
+
+    <section class="card">
+      <h2>Brain-wave bands</h2>
+      <p class="hint">Share of the signal in each band · last 2 seconds · all electrodes</p>
+      <div id="bands"></div>
+    </section>
+  </aside>
 </main>
-<footer><span id="source">…</span> · filtered (1 Hz high-pass, 60 Hz notch) · last 5 seconds · µV · for research and education, not a medical device</footer>
+
+<footer><span id="credit">…</span> · For research and education. Not a medical device.</footer>
 <script src="viewer.js"></script>
 </body>
 </html>
