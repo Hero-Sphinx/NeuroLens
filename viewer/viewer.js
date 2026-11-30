@@ -5,6 +5,15 @@ const WINDOW_SECONDS = 5;
 const canvas = document.getElementById("scope");
 const ctx = canvas.getContext("2d");
 const statusEl = document.getElementById("status");
+const markerEl = document.getElementById("marker");
+
+// Recordings say what the person was doing; a live headset doesn't, so the label stays hidden.
+const MARKER_TEXT = { rest: "Resting", left: "Imagining LEFT hand", right: "Imagining RIGHT hand" };
+function showMarker(marker) {
+  markerEl.hidden = false;
+  markerEl.textContent = MARKER_TEXT[marker] ?? marker;
+  markerEl.className = marker;
+}
 
 let names = [];
 let rate = 250;
@@ -13,7 +22,7 @@ let writePos = 0;   // where the next sample goes (shared by all channels)
 
 // Brain-wave bands, slowest to fastest, with what each one usually means.
 const BANDS = [
-  ["delta", "1–4 Hz", "deep sleep"],
+  ["delta", "1–4 Hz", "deep sleep · awake: blinks, movement"],
   ["theta", "4–8 Hz", "drowsy, daydreaming"],
   ["alpha", "8–13 Hz", "relaxed, eyes closed"],
   ["beta", "13–30 Hz", "alert, focused"],
@@ -41,6 +50,8 @@ async function init() {
   const info = await (await fetch("/api/info")).json();
   names = info.channels;
   rate = info.sampling_rate;
+  document.getElementById("source").textContent =
+    info.board === "SYNTHETIC_BOARD" ? "Synthetic EEG from BrainFlow" : `Real EEG: ${info.board}`;
   const size = rate * WINDOW_SECONDS;
   buffers = names.map(() => new Float32Array(size));
   connect();
@@ -52,8 +63,9 @@ function connect() {
   ws.onopen = () => { statusEl.textContent = `live · ${names.length} channels @ ${rate} Hz`; statusEl.className = "live"; };
   ws.onclose = () => { statusEl.textContent = "disconnected, retrying…"; statusEl.className = ""; setTimeout(connect, 1000); };
   ws.onmessage = (ev) => {
-    const { samples, bands } = JSON.parse(ev.data);   // samples[channel][i]; bands ~4 times a second
+    const { samples, bands, marker } = JSON.parse(ev.data);   // samples[channel][i]; bands ~4 times a second
     if (bands) showBands(bands);
+    if (marker) showMarker(marker);
     const n = samples[0].length;
     const size = buffers[0].length;
     for (let i = 0; i < n; i++) {

@@ -13,6 +13,10 @@
   h1 b { color:var(--accent); }
   #status { font-size:13px; color:var(--quiet); }
   #status.live { color:#6be3a0; }
+  #marker { font-size:14px; font-weight:600; padding:5px 14px; border-radius:999px; background:#16203a; color:var(--quiet); }
+  #marker[hidden] { display:none; }
+  #marker.left { background:#2a1f4d; color:#c7a6ff; }
+  #marker.right { background:#3d2a12; color:#ffc27a; }
   main { padding:12px 20px; display:grid; grid-template-columns:1fr 260px; gap:12px; }
   canvas { width:100%; height:calc(100vh - 110px); background:var(--panel); border-radius:10px; display:block; }
   #bands { background:var(--panel); border-radius:10px; padding:14px 16px; }
@@ -31,6 +35,7 @@
 <body>
 <header>
   <h1>Neuro<b>Lens</b> · live EEG</h1>
+  <span id="marker" hidden></span>
   <span id="status">connecting…</span>
 </header>
 <main>
@@ -40,7 +45,7 @@
     <p>Share of the signal in each band, last 2 seconds, all channels</p>
   </section>
 </main>
-<footer>Synthetic EEG from BrainFlow · filtered (1 Hz high-pass, 60 Hz notch) · last 5 seconds · µV · for research and education, not a medical device</footer>
+<footer><span id="source">…</span> · filtered (1 Hz high-pass, 60 Hz notch) · last 5 seconds · µV · for research and education, not a medical device</footer>
 <script src="viewer.js"></script>
 </body>
 </html>
