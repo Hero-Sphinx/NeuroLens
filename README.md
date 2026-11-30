@@ -7,6 +7,8 @@ streams it live over a WebSocket to a web viewer. It uses BrainFlow's **syntheti
 channels at 250 Hz), so it runs with no hardware. Because every BrainFlow board shares one API,
 changing the board ID is enough to read a real headset instead.
 
+![NeuroLens live viewer: 16 filtered EEG channels and live brain-wave band bars](docs/viewer.png)
+
 > For research and education. **Not a medical device.**
 
 ## Status
