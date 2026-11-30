@@ -1,6 +1,6 @@
 # NeuroLens
 
-Real-time EEG streaming and brain-signal analysis in the browser.
+Real-time EEG streaming, brain-signal analysis and a motor-imagery BCI in the browser.
 
 NeuroLens reads EEG through [BrainFlow](https://brainflow.org), the open-source BCI library, and
 streams it live over a WebSocket to a web viewer. It runs with no hardware, in two modes:
@@ -11,7 +11,7 @@ streams it live over a WebSocket to a web viewer. It runs with no hardware, in t
   replayed at real speed, with a label showing what the volunteer was doing: resting, or imagining
   moving their left or right hand.
 
-![NeuroLens replaying real EEG while the volunteer imagines moving their left hand](docs/screenshots/week-3-real-eeg.png)
+![NeuroLens replaying real EEG: the volunteer imagines their right hand, C3 goes quieter, and the decoder guesses right](docs/screenshots/week-4-decoder.png)
 
 > For research and education. **Not a medical device.**
 
@@ -22,7 +22,8 @@ streams it live over a WebSocket to a web viewer. It runs with no hardware, in t
 | 1. Live streaming: synthetic EEG → FastAPI → WebSocket → live 16-channel viewer | ✅ |
 | 2. Signal processing: filters and live band power (delta, theta, alpha, beta, gamma) | ✅ |
 | 3. Real EEG playback (PhysioNet Motor Movement/Imagery dataset) | ✅ |
-| 4. Motor-imagery BCI: decode imagined left vs right hand (MNE, CSP + LDA) | next |
+| 4. Motor-imagery BCI: decode imagined left vs right hand (MNE, CSP + LDA) | ✅ |
+| 5. Blink removal (ICA), and per-electrode views | next |
 
 ## How it works
 
@@ -39,13 +40,47 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► band power
   the same interface as `EEGSource`, plus `marker()` (rest, left or right). `load_physionet()`
   downloads one recording the first time (about 2.5 MB, into `backend/data/`, which is not committed)
   and keeps 16 electrodes over the motor cortex.
+- **`backend/app/decoder.py`**: the motor-imagery decoder (see below), plus `TrialReferee`, which
+  makes one official guess per trial, 2.5 s after the cue, and keeps score.
+- **`backend/app/evaluate.py`**: scores the decoder on many volunteers and writes
+  [`docs/decoder-results.md`](docs/decoder-results.md).
 - **`backend/app/dsp.py`**: signal processing.
   - `StreamFilter`: a 1 Hz high-pass filter (removes drift and DC offset) plus a 60 Hz notch filter
     (removes mains hum). It keeps the filter state between 40 ms chunks, so the joins are seamless.
   - `band_powers`: Welch's method over the last 2 seconds, giving each band's share of the signal
     (delta 1–4, theta 4–8, alpha 8–13, beta 13–30, gamma 30–45 Hz).
-- **`viewer/`**: a development viewer. It shows 16 auto-scaled channels with their scale (±µV),
-  plus live bars for the five brain-wave bands.
+- **`viewer/`**: the live screen. It shows:
+  - 16 auto-scaled EEG traces, with the hand areas (C3, C4) highlighted;
+  - the decoder test: what the volunteer is imagining vs what the decoder guesses, with a running score;
+  - a C3 vs C4 power meter, so you can watch the "quieter side" yourself;
+  - live bars for the five brain-wave bands.
+
+  It works on phones too.
+
+## The decoder: guessing the imagined hand
+
+Imagining a hand makes the mu (8–13 Hz) and beta (13–30 Hz) rhythms go quieter over the
+**opposite** side of the head: the left hand quietens C4, and the right hand quietens C3.
+NeuroLens learns to spot that difference:
+
+1. **Band-pass 8–30 Hz**, which keeps only mu and beta.
+2. **CSP (Common Spatial Patterns)** finds the 4 weighted mixes of electrodes whose power differs
+   most between left and right trials.
+3. **Log-power** of each mix gives 4 numbers per trial.
+4. **LDA (Linear Discriminant Analysis)** draws the best line between left and right.
+
+**Honest testing:** for each volunteer, the decoder trains on runs 8 and 12, then is tested on
+run 4, which it has never seen. The live demo replays that unseen run.
+
+| | Accuracy on the unseen run |
+|---|---|
+| Volunteer 7 (the live demo) | 93% |
+| Average, volunteers 1–10 | 66% |
+| Chance | 50% |
+
+Results vary a lot between people (from 47% to 100%), which is well known in BCI research. The
+full table is in [`docs/decoder-results.md`](docs/decoder-results.md); regenerate it with
+`python -m app.evaluate` from `backend/`.
 
 ## Run it
 
@@ -62,7 +97,7 @@ Open http://localhost:8765.
 To replay real EEG instead (PowerShell; on macOS/Linux use `NEUROLENS_SOURCE=physionet uvicorn ...`):
 
 ```powershell
-$env:NEUROLENS_SOURCE = "physionet"   # optional: NEUROLENS_SUBJECT (1–109), NEUROLENS_RUN (4, 8 or 12)
+$env:NEUROLENS_SOURCE = "physionet"   # optional: NEUROLENS_SUBJECT (1–109, default 7), NEUROLENS_DECODER=off
 uvicorn app.main:app --port 8765
 ```
 
@@ -77,6 +112,13 @@ They cover:
 
 - **Streaming:** the synthetic board (16 channels, 250 Hz), reads returning each sample once,
   `/health`, `/api/info`, and the WebSocket pushing filtered EEG and band powers.
+- **Decoder**, on fake trials that copy the real effect:
+  - it learns the left/right difference and scores well on fresh trials;
+  - guesses come with a confidence;
+  - only left/right cues become trials;
+  - the referee makes exactly one guess per trial, at 2.5 s;
+  - the C3/C4 power shows which side went quiet;
+  - on real data, volunteer 7 beats chance on the unseen run.
 - **Playback**, with a fake clock: samples come out at real speed, the recording loops, the label
   follows the recording, only imagery runs are accepted, and the real PhysioNet file loads.
 - **Signal processing**, using signals whose answer is known in advance:
@@ -98,7 +140,10 @@ They cover:
 ## Screenshots
 
 One per milestone, in [`docs/screenshots/`](docs/screenshots/): week 1 (live stream), week 2 (filters
-and band power), week 3 (real EEG with labels).
+and band power), week 3 (real EEG with labels), week 4 (the decoder, on desktop and phone).
+
+New to EEG? [`docs/brain-waves-cheat-sheet.pdf`](docs/brain-waves-cheat-sheet.pdf) explains what each
+wave means, in plain English.
 
 ## Data credit
 
