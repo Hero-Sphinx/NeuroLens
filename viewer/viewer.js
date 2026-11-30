@@ -11,6 +11,32 @@ let rate = 250;
 let buffers = [];   // one Float32Array per channel
 let writePos = 0;   // where the next sample goes (shared by all channels)
 
+// Brain-wave bands, slowest to fastest, with what each one usually means.
+const BANDS = [
+  ["delta", "1–4 Hz", "deep sleep"],
+  ["theta", "4–8 Hz", "drowsy, daydreaming"],
+  ["alpha", "8–13 Hz", "relaxed, eyes closed"],
+  ["beta", "13–30 Hz", "alert, focused"],
+  ["gamma", "30–45 Hz", "intense processing"],
+];
+const bandBars = {};
+const bandPanel = document.getElementById("bands");
+for (const [name, range, meaning] of BANDS) {
+  const el = document.createElement("div");
+  el.className = "band";
+  el.innerHTML = `<div class="row"><span>${name} · ${range}</span><span>0%</span></div><div class="bar"><i></i></div><small>${meaning}</small>`;
+  bandPanel.append(el);
+  bandBars[name] = { bar: el.querySelector("i"), label: el.querySelector(".row span:last-child") };
+}
+
+function showBands(bands) {
+  for (const [name, share] of Object.entries(bands)) {
+    const pct = Math.round(share * 100);
+    bandBars[name].bar.style.width = `${pct}%`;
+    bandBars[name].label.textContent = `${pct}%`;
+  }
+}
+
 async function init() {
   const info = await (await fetch("/api/info")).json();
   names = info.channels;
@@ -26,7 +52,8 @@ function connect() {
   ws.onopen = () => { statusEl.textContent = `live · ${names.length} channels @ ${rate} Hz`; statusEl.className = "live"; };
   ws.onclose = () => { statusEl.textContent = "disconnected, retrying…"; statusEl.className = ""; setTimeout(connect, 1000); };
   ws.onmessage = (ev) => {
-    const { samples } = JSON.parse(ev.data);      // samples[channel][i]
+    const { samples, bands } = JSON.parse(ev.data);   // samples[channel][i]; bands ~4 times a second
+    if (bands) showBands(bands);
     const n = samples[0].length;
     const size = buffers[0].length;
     for (let i = 0; i < n; i++) {
@@ -48,7 +75,8 @@ function draw() {
   const size = buffers[0]?.length ?? 1;
   const xStep = (w - labelW - 8) / size;
   buffers.forEach((buf, c) => {
-    // 1) Remove the DC offset: draw each channel around its own average, not around zero.
+    // 1) Centre on the average. The server's high-pass filter already removed the DC offset,
+    //    so this is now only a small tidy-up.
     let mean = 0;
     for (let i = 0; i < size; i++) mean += buf[i];
     mean /= size;
