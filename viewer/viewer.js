@@ -3,7 +3,9 @@
 // - Side cards: the decoder test, C3 vs C4 hand-area power, and brain-wave bands.
 
 const WINDOW_SECONDS = 5;
-const MOTOR = new Set(["C3", "C4"]);
+// Hand areas get the same colours as everywhere else on the page:
+// orange = right hand (C3, left side of the head), purple = left hand (C4, right side).
+const MOTOR = { C3: { line: "#ffb86b", tint: "rgba(255,184,107,.07)" }, C4: { line: "#b794ff", tint: "rgba(183,148,255,.08)" } };
 const $ = (id) => document.getElementById(id);
 const canvas = $("scope");
 const ctx = canvas.getContext("2d");
@@ -58,27 +60,77 @@ function showBands(bands) {
 }
 
 // ---------- C3 vs C4 ----------
-// Smoothed, so the bars glide instead of jittering 4 times a second.
+// Smoothed (each update moves only 15% of the way), so the bars drift calmly
+// instead of jumping 4 times a second.
+const SMOOTH = 0.15;
 let motor = null;
-function showMotor({ C3, C4 }) {
-  const k = 0.35;
-  motor = motor ? { C3: motor.C3 + k * (C3 - motor.C3), C4: motor.C4 + k * (C4 - motor.C4) } : { C3, C4 };
-  const max = Math.max(motor.C3, motor.C4, 1e-6);
-  $("c3bar").style.width = `${(motor.C3 / max) * 100}%`;
-  $("c4bar").style.width = `${(motor.C4 / max) * 100}%`;
-  $("c3val").textContent = `${Math.round(motor.C3)} µV²`;
-  $("c4val").textContent = `${Math.round(motor.C4)} µV²`;
-  const diff = Math.abs(motor.C3 - motor.C4) / max;
+const ease = (old, now) => (old === undefined ? now : old + SMOOTH * (now - old));
+const pct = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v))}%`;
+
+function drawChangeBar(bar, track, change) {
+  // Grows left from the centre line when quieter than rest, right when louder.
+  const v = Math.max(-100, Math.min(100, change));
+  track.classList.remove("absolute");
+  bar.style.width = `${Math.abs(v) / 2}%`;
+  bar.style.left = v < 0 ? `${50 - Math.abs(v) / 2}%` : "50%";
+}
+
+function drawAbsoluteBar(bar, track, power, max) {
+  track.classList.add("absolute");
+  bar.style.left = "0";
+  bar.style.width = `${(power / max) * 100}%`;
+}
+
+function showMotor(m) {
+  const prev = motor ?? {};
+  motor = { C3: ease(prev.C3, m.C3), C4: ease(prev.C4, m.C4) };
   const q = $("quiet");
   q.replaceChildren();
-  if (diff < 0.15) {
-    q.textContent = "Both sides about equal.";
+
+  if (!m.change) {
+    // Live/synthetic data has no rest periods to compare with: show raw power instead.
+    const max = Math.max(motor.C3, motor.C4, 1e-6);
+    drawAbsoluteBar($("c3bar"), $("c3track"), motor.C3, max);
+    drawAbsoluteBar($("c4bar"), $("c4track"), motor.C4, max);
+    $("c3val").textContent = `${Math.round(motor.C3)}`;
+    $("c4val").textContent = `${Math.round(motor.C4)}`;
+    $("scale").hidden = true;
+    q.textContent = "Raw power in µV². Change from rest needs labelled rest periods (recordings only).";
+    return;
+  }
+
+  $("scale").hidden = false;
+  motor.d3 = ease(prev.d3, m.change.C3);
+  motor.d4 = ease(prev.d4, m.change.C4);
+  drawChangeBar($("c3bar"), $("c3track"), motor.d3);
+  drawChangeBar($("c4bar"), $("c4track"), motor.d4);
+  $("c3val").textContent = pct(motor.d3);
+  $("c4val").textContent = pct(motor.d4);
+
+  const gap = motor.d3 - motor.d4;   // negative: C3 dropped more
+  if (Math.abs(gap) < 6) {
+    q.textContent = "Both sides about the same right now.";
   } else {
-    const quietC3 = motor.C3 < motor.C4;
+    const c3More = gap < 0;
     const strong = document.createElement("b");
-    strong.className = quietC3 ? "right" : "left";
-    strong.textContent = quietC3 ? "right hand" : "left hand";
-    q.append(`${quietC3 ? "C3" : "C4"} is quieter: looks like the `, strong, ".");
+    strong.className = c3More ? "right" : "left";
+    strong.textContent = c3More ? "right hand" : "left hand";
+    q.append(`${c3More ? "C3" : "C4"} dropped ${Math.abs(Math.round(gap))} points more: points to the `, strong, ".");
+  }
+  showAverages(m.averages ?? {});
+}
+
+function showAverages(avg) {
+  if (!avg.left && !avg.right) return;
+  $("avg").hidden = false;
+  for (const [hand, n3, n4, nEl] of [["left", "l3", "l4", "nl"], ["right", "r3", "r4", "nr"]]) {
+    const a = avg[hand];
+    if (!a) continue;
+    $(n3).textContent = pct(a.C3);
+    $(n4).textContent = pct(a.C4);
+    $(n3).className = a.C3 < a.C4 ? "more" : "";
+    $(n4).className = a.C4 < a.C3 ? "more" : "";
+    $(nEl).textContent = `(${a.n})`;
   }
 }
 
@@ -194,20 +246,21 @@ function draw() {
     for (let i = 0; i < size; i++) peak = Math.max(peak, Math.abs(buf[i] - mean));
     const scale = (rowH * 0.4) / peak;
     const mid = top + rowH * c + rowH / 2;
-    const isMotor = MOTOR.has(names[c]);
+    const motorStyle = MOTOR[names[c]];
+    const isMotor = Boolean(motorStyle);
 
     if (isMotor) {
-      ctx.fillStyle = "rgba(110,231,249,.05)";
+      ctx.fillStyle = motorStyle.tint;
       ctx.fillRect(0, mid - rowH / 2, w, rowH);
     }
-    ctx.fillStyle = isMotor ? "#6ee7f9" : "#c9d4ee";
+    ctx.fillStyle = isMotor ? motorStyle.line : "#c9d4ee";
     ctx.font = `${isMotor ? 700 : 600} 12px Inter, sans-serif`;
     ctx.fillText(names[c], 14, mid - 1);
     ctx.fillStyle = "#56668a";
     ctx.font = "10px JetBrains Mono, monospace";
     ctx.fillText(`±${Math.round(peak)} µV`, 14, mid + 11);
 
-    ctx.strokeStyle = isMotor ? "#6ee7f9" : c % 2 ? "#7c9cff" : "#8fb0ff";
+    ctx.strokeStyle = isMotor ? motorStyle.line : c % 2 ? "#7c9cff" : "#8fb0ff";
     ctx.globalAlpha = isMotor ? 1 : 0.8;
     ctx.lineWidth = isMotor ? 1.4 : 1;
     ctx.beginPath();

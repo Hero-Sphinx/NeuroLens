@@ -60,7 +60,8 @@
   .scope { display: flex; flex-direction: column; min-height: 0; }
   .legend { display: flex; gap: 14px; font-size: 12px; color: var(--quiet); }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 6px; vertical-align: middle; background: var(--accent-2); }
-  .legend span.motor::before { background: var(--accent); height: 3px; }
+  .legend span.c3::before { background: var(--right); height: 3px; }
+  .legend span.c4::before { background: var(--left); height: 3px; }
   canvas { display: block; width: 100%; height: calc(100vh - 150px); min-height: 420px; }
 
   aside { display: flex; flex-direction: column; gap: 16px; }
@@ -83,16 +84,30 @@
   .dots i.ok { background: var(--good); } .dots i.no { background: var(--bad); }
   .model { margin: 12px 0 0; font-size: 12px; color: var(--faint); }
 
-  /* C3 vs C4 */
-  .side { display: grid; grid-template-columns: 34px 1fr 64px; align-items: center; gap: 10px; margin-top: 12px; }
-  .side b { font: 600 13px var(--mono); }
-  .side .track { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
-  .side .track i { display: block; height: 100%; width: 0; border-radius: 5px; transition: width .35s; }
+  /* C3 vs C4: change from rest, drawn as bars growing left (quieter) or right (louder) from 0 */
+  .erd-row { display: grid; grid-template-columns: 34px 1fr 56px; align-items: center; gap: 10px; margin-top: 12px; }
+  .erd-row b { font: 600 13px var(--mono); }
+  .erd-row em { font: 600 13px var(--mono); color: var(--ink); font-style: normal; text-align: right; }
+  .erd-row small { grid-column: 2 / 4; margin-top: -6px; font-size: 11px; color: var(--faint); }
+  .erd-track { position: relative; height: 12px; border-radius: 6px; background: var(--line); }
+  .erd-track .zero { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; background: var(--quiet); border-radius: 1px; }
+  .erd-track.absolute .zero { display: none; }
+  .erd-track i { position: absolute; top: 0; bottom: 0; border-radius: 6px; transition: all .6s ease; }
   #c3bar { background: var(--right); } #c4bar { background: var(--left); }
-  .side em { font: 500 12px var(--mono); color: var(--quiet); font-style: normal; text-align: right; }
-  .side small { grid-column: 2 / 4; margin-top: -6px; font-size: 11px; color: var(--faint); }
+  .erd-scale { display: grid; grid-template-columns: 34px 1fr 56px; gap: 10px; margin-top: 4px; font-size: 10px; color: var(--faint); }
+  .erd-scale div { display: flex; justify-content: space-between; }
+  .erd-scale[hidden] { display: none; }
   #quiet { margin: 12px 0 0; font-size: 13px; color: var(--quiet); }
   #quiet b { font-weight: 600; }
+  #avg[hidden] { display: none; }
+  #avg h3 { margin: 16px 0 6px; font-size: 12px; font-weight: 600; color: var(--quiet); text-transform: uppercase; letter-spacing: .4px; }
+  #avg table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #avg th { font: 600 12px var(--mono); color: var(--faint); text-align: right; padding: 4px 6px; }
+  #avg td { padding: 6px; border-top: 1px solid var(--line); }
+  #avg td:not(:first-child) { text-align: right; font: 500 13px var(--mono); color: var(--quiet); }
+  #avg td.more { color: var(--ink); font-weight: 700; }
+  #avg td.more::after { content: " ✓"; color: var(--good); }
+  #avg td small { color: var(--faint); font-size: 11px; margin-left: 4px; }
 
   /* Bands */
   .band { margin-top: 12px; }
@@ -137,7 +152,7 @@
         <h2>Live EEG</h2>
         <p class="hint">Last 5 seconds · filtered 1 Hz high-pass + 60 Hz notch · µV</p>
       </div>
-      <div class="legend"><span class="motor">hand areas (C3, C4)</span><span>other electrodes</span></div>
+      <div class="legend"><span class="c3">C3 · right-hand area</span><span class="c4">C4 · left-hand area</span><span>other electrodes</span></div>
     </div>
     <canvas id="scope"></canvas>
   </section>
@@ -156,11 +171,21 @@
     </section>
 
     <section class="card">
-      <h2>Hand areas · mu + beta power</h2>
-      <p class="hint">Imagining a hand makes the opposite side go quieter.</p>
-      <div class="side"><b>C3</b><div class="track"><i id="c3bar"></i></div><em id="c3val">–</em><small>left side · right-hand area</small></div>
-      <div class="side"><b>C4</b><div class="track"><i id="c4bar"></i></div><em id="c4val">–</em><small>right side · left-hand area</small></div>
+      <h2>Hand areas · change from rest</h2>
+      <p class="hint">mu + beta power at C3 and C4, compared with this person's resting level. Imagining a hand makes both sides drop; the side opposite the hand usually drops more.</p>
+      <div class="erd-row"><b>C3</b><div class="erd-track" id="c3track"><span class="zero"></span><i id="c3bar"></i></div><em id="c3val">–</em><small>left side of the head · right-hand area</small></div>
+      <div class="erd-row"><b>C4</b><div class="erd-track" id="c4track"><span class="zero"></span><i id="c4bar"></i></div><em id="c4val">–</em><small>right side of the head · left-hand area</small></div>
+      <div class="erd-scale" id="scale"><span></span><div><span>−100% quieter</span><span>rest</span><span>louder +100%</span></div><span></span></div>
       <p id="quiet">Waiting for data…</p>
+      <div id="avg" hidden>
+        <h3>Average so far</h3>
+        <table>
+          <tr><th></th><th>C3</th><th>C4</th></tr>
+          <tr><td><span class="left">Left-hand</span> trials<small id="nl"></small></td><td id="l3">–</td><td id="l4">–</td></tr>
+          <tr><td><span class="right">Right-hand</span> trials<small id="nr"></small></td><td id="r3">–</td><td id="r4">–</td></tr>
+        </table>
+        <p class="hint">One trial is noisy; averaging many cancels the noise. ✓ marks the side that dropped more.</p>
+      </div>
     </section>
 
     <section class="card">

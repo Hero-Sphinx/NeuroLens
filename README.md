@@ -42,6 +42,7 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► band power
   and keeps 16 electrodes over the motor cortex.
 - **`backend/app/decoder.py`**: the motor-imagery decoder (see below), plus `TrialReferee`, which
   makes one official guess per trial, 2.5 s after the cue, and keeps score.
+- **`backend/app/hand_areas.py`**: `HandAreaMeter`, the C3/C4 change from rest (ERD) and its per-hand averages.
 - **`backend/app/evaluate.py`**: scores the decoder on many volunteers and writes
   [`docs/decoder-results.md`](docs/decoder-results.md).
 - **`backend/app/dsp.py`**: signal processing.
@@ -52,7 +53,8 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► band power
 - **`viewer/`**: the live screen. It shows:
   - 16 auto-scaled EEG traces, with the hand areas (C3, C4) highlighted;
   - the decoder test: what the volunteer is imagining vs what the decoder guesses, with a running score;
-  - a C3 vs C4 power meter, so you can watch the "quieter side" yourself;
+  - a C3 vs C4 meter: the change in mu + beta power from rest, live and averaged per hand, so you
+    can watch the opposite side drop more (C3 in orange for the right hand, C4 in purple for the left);
   - live bars for the five brain-wave bands.
 
   It works on phones too.
