@@ -71,3 +71,38 @@ def test_closing_your_eyes_shows_up_as_more_alpha():
     alpha_open = band_powers(eyes_open[None, :], FS)["alpha"][0]
     alpha_closed = band_powers(eyes_closed[None, :], FS)["alpha"][0]
     assert alpha_closed > 2 * alpha_open
+
+
+def test_spectrum_peaks_at_the_wave_frequency():
+    from app.dsp import spectrum
+    freqs, psd = spectrum(sine(10), FS)
+    assert freqs[0] == 1 and freqs[-1] <= 45
+    assert freqs[np.argmax(psd)] == 10
+
+
+def pink_noise(n: int, seed: int = 0) -> np.ndarray:
+    """Noise that is loudest at low frequencies and slopes down (about 1/f), like real EEG."""
+    rng = np.random.default_rng(seed)
+    f = np.fft.rfftfreq(n, 1 / FS)
+    spectrum_ = rng.normal(size=f.size) + 1j * rng.normal(size=f.size)
+    spectrum_[1:] /= np.sqrt(f[1:])
+    spectrum_[0] = 0
+    return np.fft.irfft(spectrum_, n)
+
+
+def test_rhythm_peak_finds_the_bump_not_the_slope():
+    from app.dsp import rhythm_peak, spectrum
+    n = 4 * FS
+    noise = pink_noise(n)
+    noise *= 10 / noise.std()
+    t = np.arange(n) / FS
+    freqs, psd = spectrum(noise, FS)
+    assert freqs[np.argmax(psd)] < 4                 # EEG-like noise is loudest at the low end...
+    freqs, psd = spectrum(noise + 5 * np.sin(2 * np.pi * 11 * t), FS)
+    assert rhythm_peak(freqs, psd) in (10, 11, 12)   # ...so the rhythm is found as a bump above that slope
+
+
+def test_rhythm_peak_is_none_without_a_rhythm():
+    from app.dsp import rhythm_peak, spectrum
+    misses = sum(rhythm_peak(*spectrum(pink_noise(4 * FS, seed=s), FS)) is None for s in range(20))
+    assert misses >= 16                              # pure noise: almost never called a rhythm
