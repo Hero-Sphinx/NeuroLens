@@ -192,6 +192,179 @@ function showAverages(avg) {
   }
 }
 
+// ---------- Electrode close-up ----------
+// Pick one electrode (on the head map, or by its name on the traces) to see its own spectrum.
+const SVG = "http://www.w3.org/2000/svg";
+let selected = null;
+let positions = {};
+const spec = $("spectrum");
+const sctx = spec.getContext("2d");
+const BAND_COLOUR = Object.fromEntries(BANDS.map(([name, , , colour]) => [name, colour]));
+const SIDE = { left: "left side of the head", right: "right side of the head", midline: "middle of the head" };
+
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+function dotColour(name) {
+  if (name === selected) return "#6ee7f9";
+  return MOTOR[name]?.line ?? "#56668a";
+}
+
+function buildHeadMap() {
+  const map = $("headmap");
+  map.replaceChildren(
+    svgEl("path", { d: "M -0.16 -1.06 L 0 -1.3 L 0.16 -1.06", fill: "none", stroke: "#1a2643", "stroke-width": 0.05 }),  // nose
+    svgEl("circle", { cx: 0, cy: 0, r: 1.08, fill: "rgba(255,255,255,.02)", stroke: "#1a2643", "stroke-width": 0.05 }),
+  );
+  for (const name of names) {
+    const p = positions[name];
+    if (!p) continue;
+    const [x, y] = [p[0], -p[1]];          // SVG's y grows downwards; the nose is at the top
+    const dot = svgEl("circle", { class: "dot", cx: x, cy: y, r: 0.13, tabindex: 0, role: "button", "aria-label": name });
+    dot.dataset.name = name;
+    dot.addEventListener("click", () => selectElectrode(name));
+    dot.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectElectrode(name); } });
+    const title = svgEl("title", {});
+    title.textContent = name;
+    dot.append(title);
+    map.append(dot);
+  }
+  const label = svgEl("text", { id: "headmap-label", "font-size": 0.2, "text-anchor": "middle" });
+  map.append(label);
+  paintHeadMap();
+}
+
+function paintHeadMap() {
+  for (const dot of $("headmap").querySelectorAll("circle.dot")) {
+    const on = dot.dataset.name === selected;
+    dot.setAttribute("fill", dotColour(dot.dataset.name));
+    dot.setAttribute("r", on ? 0.17 : 0.13);
+    dot.setAttribute("aria-pressed", String(on));
+  }
+  const p = positions[selected];
+  const label = $("headmap-label");
+  if (p && label) {
+    label.textContent = selected;
+    label.setAttribute("x", p[0]);
+    label.setAttribute("y", -p[1] - 0.24);
+  }
+}
+
+function selectElectrode(name) {
+  if (!names.includes(name)) return;
+  selected = name;
+  try { localStorage.setItem("neurolens.electrode", name); } catch {}
+  $("el-name").textContent = name;
+  $("el-name").style.color = MOTOR[name]?.line ?? "";
+  paintHeadMap();
+  pollElectrode();
+}
+
+let pollTimer;
+async function pollElectrode() {
+  clearTimeout(pollTimer);
+  const asked = selected;
+  try {
+    const d = await (await fetch(`/api/electrode/${encodeURIComponent(asked)}`)).json();
+    if (asked === selected) showElectrode(d);
+  } catch {}
+  pollTimer = setTimeout(pollElectrode, 600);
+}
+
+function showElectrode(d) {
+  $("el-side").textContent = SIDE[d.side] ? `· ${SIDE[d.side]}` : "";
+  $("el-area").textContent = d.area[0].toUpperCase() + d.area.slice(1) + ".";
+  if (!d.ready) { $("el-facts").textContent = "Collecting 2 seconds of signal…"; return; }
+  const top = Object.entries(d.bands).sort((a, b) => b[1] - a[1])[0];
+  const peakBand = Object.entries(d.band_edges).find(([, [lo, hi]]) => d.peak_hz >= lo && d.peak_hz < hi)?.[0];
+  const fact = (label, value) => {
+    const span = document.createElement("span");
+    const b = document.createElement("b");
+    b.textContent = value;
+    span.append(`${label} `, b);
+    return span;
+  };
+  $("el-facts").replaceChildren(
+    fact("Rhythm peak", d.peak_hz ? `${Math.round(d.peak_hz)} Hz${peakBand ? ` (${peakBand})` : ""}` : "none clear"),
+    fact("Strongest band", `${top[0]} ${Math.round(top[1] * 100)}%`),
+    fact("Size", `${d.rms_uv} µV rms`),
+  );
+  drawSpectrum(d);
+}
+
+function drawSpectrum(d) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = spec.clientWidth, h = spec.clientHeight;
+  if (spec.width !== Math.round(w * dpr) || spec.height !== Math.round(h * dpr)) {
+    spec.width = Math.round(w * dpr);
+    spec.height = Math.round(h * dpr);
+  }
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sctx.clearRect(0, 0, w, h);
+  const left = 6, right = w - 6, top = 16, bottom = h - 18;
+  const fMin = d.freqs[0], fMax = d.freqs[d.freqs.length - 1];
+  const x = (f) => left + ((f - fMin) / (fMax - fMin)) * (right - left);
+  const logs = d.psd.map((v) => Math.log10(Math.max(v, 1e-6)));
+  const lo = Math.min(...logs), hi = Math.max(...logs);
+  const y = (l) => bottom - ((l - lo) / (hi - lo || 1)) * (bottom - top);
+
+  // Band backgrounds, labelled with their Greek-letter initials.
+  sctx.font = "600 10px Inter, sans-serif";
+  for (const [name, [f0, f1]] of Object.entries(d.band_edges)) {
+    const a = x(Math.max(f0, fMin)), b = x(Math.min(f1, fMax));
+    sctx.globalAlpha = 0.1;
+    sctx.fillStyle = BAND_COLOUR[name];
+    sctx.fillRect(a, top - 14, b - a, bottom - top + 14);
+    sctx.globalAlpha = 0.9;
+    sctx.fillText(name[0].toUpperCase() + name.slice(1, b - a > 44 ? undefined : 1), a + 3, top - 3);
+  }
+  sctx.globalAlpha = 1;
+
+  // Frequency axis.
+  sctx.fillStyle = "#56668a";
+  sctx.font = "10px JetBrains Mono, monospace";
+  for (const f of [1, 4, 8, 13, 20, 30, 45]) {
+    if (f < fMin || f > fMax) continue;
+    sctx.fillText(`${f}`, Math.min(x(f) - 4, right - 14), h - 4);
+  }
+
+  // The spectrum itself, filled underneath.
+  sctx.beginPath();
+  d.freqs.forEach((f, i) => (i ? sctx.lineTo(x(f), y(logs[i])) : sctx.moveTo(x(f), y(logs[i]))));
+  sctx.strokeStyle = MOTOR[d.name]?.line ?? "#6ee7f9";
+  sctx.lineWidth = 1.8;
+  sctx.stroke();
+  sctx.lineTo(x(fMax), bottom);
+  sctx.lineTo(x(fMin), bottom);
+  sctx.closePath();
+  sctx.globalAlpha = 0.12;
+  sctx.fillStyle = sctx.strokeStyle;
+  sctx.fill();
+  sctx.globalAlpha = 1;
+
+  // Peak marker.
+  const i = d.peak_hz ? d.freqs.indexOf(d.peak_hz) : -1;
+  if (i >= 0) {
+    sctx.fillStyle = "#eaf0fb";
+    sctx.beginPath();
+    sctx.arc(x(d.peak_hz), y(logs[i]), 3, 0, 2 * Math.PI);
+    sctx.fill();
+  }
+}
+
+// Clicking an electrode's name on the traces selects it too.
+let rowLayout = { top: 0, rowH: 1, labelW: 70 };
+canvas.addEventListener("click", (e) => {
+  const r = canvas.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+  if (px > rowLayout.labelW) return;
+  const row = Math.floor((py - rowLayout.top) / rowLayout.rowH);
+  if (row >= 0 && row < names.length) selectElectrode(names[row]);
+});
+
 // ---------- Decoder ----------
 const LABEL = { rest: "Resting", left: "LEFT hand", right: "RIGHT hand" };
 function setLabel(el, label) {
@@ -249,6 +422,11 @@ async function init() {
   $("credit").textContent = synthetic
     ? "Synthetic EEG from BrainFlow"
     : "EEG from the PhysioNet EEG Motor Movement/Imagery Dataset (Schalk et al., 2004)";
+  positions = info.positions ?? {};
+  buildHeadMap();
+  let saved = null;
+  try { saved = localStorage.getItem("neurolens.electrode"); } catch {}
+  selectElectrode(names.includes(saved) ? saved : names.includes("C3") ? "C3" : names[0]);
   buffers = names.map(() => new Float32Array(rate * WINDOW_SECONDS));
   rawBuffers = names.map(() => new Float32Array(rate * WINDOW_SECONDS));
   await Promise.all([loadDecoder(), loadBlinks()]);
@@ -304,6 +482,7 @@ function draw() {
   const rowH = (h - top - bottom) / Math.max(buffers.length, 1);
   const size = buffers[0]?.length ?? 1;
   const xStep = plotW / size;
+  rowLayout = { top, rowH, labelW };
 
   // One faint vertical line per second, labelled underneath.
   ctx.strokeStyle = "rgba(139,155,189,.08)";
@@ -334,6 +513,12 @@ function draw() {
     if (isMotor) {
       ctx.fillStyle = motorStyle.tint;
       ctx.fillRect(0, mid - rowH / 2, w, rowH);
+    }
+    if (names[c] === selected) {           // the electrode in the close-up card
+      ctx.fillStyle = "rgba(110,231,249,.06)";
+      ctx.fillRect(0, mid - rowH / 2, w, rowH);
+      ctx.fillStyle = "#6ee7f9";
+      ctx.fillRect(0, mid - rowH / 2, 3, rowH);
     }
     ctx.fillStyle = isMotor ? motorStyle.line : "#c9d4ee";
     ctx.font = `${isMotor ? 700 : 600} 12px Inter, sans-serif`;
