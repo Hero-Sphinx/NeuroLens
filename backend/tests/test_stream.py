@@ -105,3 +105,26 @@ def test_decoder_api_shows_the_live_score_next_to_the_average(monkeypatch):
     assert d["enabled"] and d["subject"] == 7
     assert d["benchmark"]["volunteers"] == [1, 10]
     assert 0.5 < d["benchmark"]["mean_test_accuracy"] < d["test_accuracy"]
+
+
+def test_physionet_mode_streams_blink_free_and_raw_eeg(monkeypatch):
+    from app.playback import DATA_DIR
+    if not (DATA_DIR / "MNE-eegbci-data").exists():
+        import pytest
+        pytest.skip("PhysioNet data not downloaded")
+    monkeypatch.setenv("NEUROLENS_SOURCE", "physionet")
+    with TestClient(app) as client:
+        b = client.get("/api/blinks").json()
+        with client.websocket_connect("/ws/eeg") as ws:
+            frame = ws.receive_json()
+    assert b["enabled"] and b["match"] > 0.65            # volunteer 7 has a clear blink component
+    assert len(frame["raw"]) == len(frame["samples"]) == 16
+    assert isinstance(frame["blinks"], int)
+
+
+def test_synthetic_mode_has_no_blink_removal():
+    with TestClient(app) as client:
+        assert client.get("/api/blinks").json() == {"enabled": False}
+        with client.websocket_connect("/ws/eeg") as ws:
+            frame = ws.receive_json()
+    assert "raw" not in frame

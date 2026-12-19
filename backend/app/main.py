@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 import numpy as np
 
+from .blinks import BlinkRemover, calibrate_for_subject
 from .decoder import TEST_RUN, Decoder, TrialReferee, train_for_subject
 from .dsp import StreamFilter, band_powers
 from .eeg_source import EEGSource
@@ -53,6 +54,15 @@ def make_decoder(source: EEGSource | PlaybackSource) -> Decoder | None:
     return train_for_subject(int(os.environ.get("NEUROLENS_SUBJECT", DEFAULT_SUBJECT)))
 
 
+def make_blink_remover(source: EEGSource | PlaybackSource) -> BlinkRemover | None:
+    """Recordings get blink removal calibrated on the same volunteer's other runs.
+    The synthetic board has no blinks, and a live headset would need its own calibration."""
+    if not isinstance(source, PlaybackSource) or os.environ.get("NEUROLENS_BLINKS", "on") == "off":
+        return None
+    return calibrate_for_subject(int(os.environ.get("NEUROLENS_SUBJECT", DEFAULT_SUBJECT)),
+                                 source.info.sampling_rate)
+
+
 def load_benchmark(path: Path = BENCHMARK_FILE) -> dict | None:
     """The cross-volunteer average written by app.evaluate, so the viewer can show the live
     volunteer's score next to a typical one (one strong volunteer is not the whole story)."""
@@ -84,16 +94,24 @@ class Hub:
             q.put_nowait(frame)
 
 
-async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | None = None) -> None:
+async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | None = None,
+               blinks: BlinkRemover | None = None) -> None:
     """Read, clean, measure, guess, broadcast. Filtering happens even with no viewers,
-    so the filter's memory stays continuous when someone connects."""
+    so the filter's memory stays continuous when someone connects.
+
+    Blink removal cleans what people SEE (traces, bands, the C3/C4 meter). The decoder keeps
+    the signal it was trained on: removing blinks didn't change its accuracy (65% vs 67% over
+    volunteers 1-10, within noise), because blinks are slower than the 8-30 Hz it listens to."""
+    blinks = blinks if blinks and blinks.report.found else None
+    blink_count = 0
     rate, names = source.info.sampling_rate, source.info.channel_names
     n = len(names)
     c3, c4 = (names.index(ch) if ch in names else None for ch in ("C3", "C4"))
     clean = StreamFilter(rate, n)
     referee = TrialReferee(decoder) if decoder else None
     meter = HandAreaMeter(rate) if c3 is not None and c4 is not None else None
-    window = np.zeros((n, 0))
+    window = np.zeros((n, 0))             # what people see: filtered, and blink-free if available
+    decoder_window = np.zeros((n, 0))     # what the decoder sees: filtered only
     tick = 0
     cue, cue_age, cue_counted = None, 0, False   # what the person is doing, for how many samples
     while True:
@@ -102,10 +120,14 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
         if not samples.shape[1]:
             continue
         filtered = clean.apply(samples)
-        window = np.hstack([window, filtered])[:, -rate * BAND_WINDOW_SECONDS:]
+        shown = blinks.apply(filtered) if blinks else filtered
+        new_blink = bool(blinks and blinks.blink_in(filtered))
+        blink_count += new_blink
+        window = np.hstack([window, shown])[:, -rate * BAND_WINDOW_SECONDS:]
+        decoder_window = np.hstack([decoder_window, filtered])[:, -rate * BAND_WINDOW_SECONDS:]
         tick += 1
         marker = source.marker()
-        verdict = referee.update(marker, samples.shape[1], window) if referee else None
+        verdict = referee.update(marker, samples.shape[1], decoder_window) if referee else None
         if marker != cue:
             cue, cue_age, cue_counted = marker, 0, False
         cue_age += samples.shape[1]
@@ -121,7 +143,12 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
                 cue_counted = True
         if not hub.clients:
             continue
-        frame: dict = {"samples": filtered.round(2).tolist()}
+        frame: dict = {"samples": shown.round(2).tolist()}
+        if blinks:                                # both versions, so the viewer can switch between them
+            frame["raw"] = filtered.round(2).tolist()
+            frame["blinks"] = blink_count
+            if new_blink:
+                frame["blink"] = True
         if marker is not None:
             frame["marker"] = marker              # rest / left / right, recordings only
         if verdict:
@@ -136,8 +163,8 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
                 if change is not None:                 # recordings only: needs rest periods to compare with
                     frame["motor"]["change"] = {"C3": round(float(change[0]), 1), "C4": round(float(change[1]), 1)}
                     frame["motor"]["averages"] = meter.averages()
-            if referee and window.shape[1] >= referee.trial_samples:
-                g = decoder.guess(window[:, -referee.trial_samples:])
+            if referee and decoder_window.shape[1] >= referee.trial_samples:
+                g = decoder.guess(decoder_window[:, -referee.trial_samples:])
                 frame["guess"] = {"label": g.label, "confidence": g.confidence}
         hub.publish(frame)
 
@@ -146,10 +173,12 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
 async def lifespan(app: FastAPI):
     source = make_source()
     decoder = make_decoder(source)
+    blinks = make_blink_remover(source)
     source.start()
     hub = Hub()
     app.state.source, app.state.hub, app.state.decoder = source, hub, decoder
-    task = asyncio.create_task(pump(source, hub, decoder))
+    app.state.blinks = blinks
+    task = asyncio.create_task(pump(source, hub, decoder, blinks))
     try:
         yield
     finally:
@@ -176,6 +205,15 @@ async def decoder_info() -> dict:
             "subject": int(os.environ.get("NEUROLENS_SUBJECT", DEFAULT_SUBJECT)),
             "cv_accuracy": round(d.cv_accuracy, 3), "test_accuracy": round(d.test_accuracy, 3),
             "benchmark": load_benchmark()}
+
+
+@app.get("/api/blinks")
+async def blinks_info() -> dict:
+    b: BlinkRemover | None = app.state.blinks
+    if b is None:
+        return {"enabled": False}
+    return {"enabled": b.report.found, "match": b.report.match, "method": "ICA (FastICA), 16 components",
+            "calibration_runs": [8, 12], "reference": "Fp1/Fp2 average"}
 
 
 @app.get("/api/info")
