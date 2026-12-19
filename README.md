@@ -44,7 +44,10 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► band power
   makes one official guess per trial, 2.5 s after the cue, and keeps score.
 - **`backend/app/hand_areas.py`**: `HandAreaMeter`, the C3/C4 change from rest (ERD) and its per-hand averages.
 - **`backend/app/evaluate.py`**: scores the decoder on many volunteers and writes
-  [`docs/decoder-results.md`](docs/decoder-results.md).
+  [`docs/decoder-results.md`](docs/decoder-results.md), plus a JSON copy the viewer reads for the
+  cross-volunteer average.
+- **`backend/app/sweep.py`**: the offline decision-time sweep (see below), written to
+  [`docs/decision-time-sweep.md`](docs/decision-time-sweep.md).
 - **`backend/app/dsp.py`**: signal processing.
   - `StreamFilter`: a 1 Hz high-pass filter (removes drift and DC offset) plus a 60 Hz notch filter
     (removes mains hum). It keeps the filter state between 40 ms chunks, so the joins are seamless.
@@ -52,7 +55,9 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► band power
     (delta 1–4, theta 4–8, alpha 8–13, beta 13–30, gamma 30–45 Hz).
 - **`viewer/`**: the live screen. It shows:
   - 16 auto-scaled EEG traces, with the hand areas (C3, C4) highlighted;
-  - the decoder test: what the volunteer is imagining vs what the decoder guesses, with a running score;
+  - the decoder test: what the volunteer is imagining vs what the decoder guesses, with a running score,
+    and this volunteer's unseen-run score next to the average volunteer's (so a strong volunteer isn't
+    mistaken for a typical one);
   - a C3 vs C4 meter: the change in mu + beta power from rest, live and averaged per hand, so you
     can watch the opposite side drop more (C3 in orange for the right hand, C4 in purple for the left);
   - live bars for the five brain-wave bands;
@@ -84,7 +89,15 @@ run 4, which it has never seen. The live demo replays that unseen run.
 
 Results vary a lot between people (from 47% to 100%), which is well known in BCI research. The
 full table is in [`docs/decoder-results.md`](docs/decoder-results.md); regenerate it with
-`python -m app.evaluate` from `backend/`.
+`python -m app.evaluate` from `backend/`. The live demo uses volunteer 7, a clear case, so the viewer
+shows its 93% right next to the 66% average.
+
+**When to guess?** The referee guesses 2.5 s after each cue. An offline sweep
+([`docs/decision-time-sweep.md`](docs/decision-time-sweep.md)) tried 1.5–4.0 s for every volunteer.
+3.0 s looked best on volunteers 1–10 (72% vs 66%), but on fresh volunteers 11–20 it did no better
+(55% vs 54%). Picking a time per person from their own training runs did slightly worse. With about
+30 training trials per person, there isn't enough data to tune timing reliably, so 2.5 s stays.
+Regenerate with `python -m app.sweep` from `backend/`.
 
 ## Run it
 
@@ -121,6 +134,8 @@ They cover:
   - guesses come with a confidence;
   - only left/right cues become trials;
   - the referee makes exactly one guess per trial, at 2.5 s;
+  - the decision-time sweep cuts the right windows and picks a time without peeking at the test run;
+  - the API reports the cross-volunteer average next to the live volunteer's score;
   - the C3/C4 power shows which side went quiet;
   - on real data, volunteer 7 beats chance on the unseen run.
 - **Playback**, with a fake clock: samples come out at real speed, the recording loops, the label
@@ -138,6 +153,8 @@ They cover:
 - **One BoardShim per board type.** BrainFlow's `BoardShim` destructor checks `is_prepared()`, which
   reports on *any* session of that board type. So a stale, garbage-collected `BoardShim` can release a
   newer session and silently kill the stream. NeuroLens keeps a single instance per board type.
+  **If you copy the BrainFlow wrapper** (`backend/app/eeg_source.py`), keep `_board_for()`: never create
+  a fresh `BoardShim` for each start/stop, and release boards at exit (`_release_boards`).
 - **WebSocket disconnects.** The stream handler listens for the close event while it sends, so a
   closed browser tab is noticed immediately instead of leaking a connection.
 
