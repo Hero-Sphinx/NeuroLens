@@ -71,6 +71,11 @@
   .zoom button[aria-pressed="true"] { background: var(--line); color: var(--ink); }
   .zoom button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   #zoom-help { font-size: 12px; color: var(--faint); margin: 6px 16px 0; }
+  #blink-tools[hidden], #blink-help[hidden] { display: none; }
+  #blink-tools { display: inline-flex; align-items: center; gap: 8px; }
+  #blink-flash { font-size: 12px; color: var(--quiet); padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); transition: all .25s; }
+  #blink-flash.on { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+  #blink-help { font-size: 12px; color: var(--faint); margin: 4px 16px 0; }
   footer a { color: var(--quiet); }
   canvas { display: block; width: 100%; height: calc(100vh - 150px); min-height: 420px; }
 
@@ -179,9 +184,17 @@
           <button type="button" data-scale="100" aria-pressed="false">±100 µV</button>
           <button type="button" data-scale="200" aria-pressed="false">±200 µV</button>
         </div>
+        <div id="blink-tools" hidden>
+          <div class="zoom blinks" role="group" aria-label="Blinks">
+            <button type="button" data-blinks="removed" aria-pressed="true">Blinks removed</button>
+            <button type="button" data-blinks="shown" aria-pressed="false">Show blinks</button>
+          </div>
+          <span id="blink-flash" aria-live="polite">0 blinks</span>
+        </div>
       </div>
     </div>
     <p id="zoom-help">Auto zoom: every row fills its space, so the ±µV label tells you the real size.</p>
+    <p id="blink-help" hidden></p>
     <canvas id="scope"></canvas>
   </section>
 

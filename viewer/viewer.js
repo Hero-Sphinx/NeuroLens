@@ -12,7 +12,9 @@ const ctx = canvas.getContext("2d");
 
 let names = [];
 let rate = 250;
-let buffers = [];   // one Float32Array per channel
+let buffers = [];   // one Float32Array per channel (blink-free when blink removal is on)
+let rawBuffers = []; // the same, before blink removal
+let showBlinks = false;
 let writePos = 0;   // where the next sample goes (shared by all channels)
 
 // ---------- Wave scale ----------
@@ -23,19 +25,53 @@ const ZOOM_HELP = {
   auto: "Auto zoom: every row fills its space, so the ±µV label tells you the real size.",
   fixed: (uv) => `Fixed ±${uv} µV on every row: quieter waves look smaller, and anything bigger is cut off at the edge.`,
 };
-for (const btn of document.querySelectorAll(".zoom button")) {
+for (const btn of document.querySelectorAll(".zoom:not(.blinks) button")) {
   btn.addEventListener("click", () => {
     const v = btn.dataset.scale;
     fixedScale = v === "auto" ? null : Number(v);
-    for (const b of document.querySelectorAll(".zoom button")) b.setAttribute("aria-pressed", String(b === btn));
+    for (const b of document.querySelectorAll(".zoom:not(.blinks) button")) b.setAttribute("aria-pressed", String(b === btn));
     $("zoom-help").textContent = fixedScale ? ZOOM_HELP.fixed(fixedScale) : ZOOM_HELP.auto;
     try { localStorage.setItem("neurolens.scale", v); } catch {}
   });
 }
 try {
   const saved = localStorage.getItem("neurolens.scale");
-  document.querySelector(`.zoom button[data-scale="${saved}"]`)?.click();
+  document.querySelector(`.zoom:not(.blinks) button[data-scale="${saved}"]`)?.click();
 } catch {}
+
+// ---------- Blinks ----------
+// The server removes blinks with ICA and also sends the signal before removal, so this switch
+// just picks which copy to draw. Try "Show blinks" and watch Fz, at the top: blinks are the big slow bumps.
+const BLINK_HELP = {
+  removed: (m) => `Blinks removed with ICA, calibrated on this volunteer's other recordings (match with the forehead electrodes: ${m}).`,
+  shown: () => "Showing blinks: the big slow bumps, biggest at the front of the head (Fz, FC3, FCz, FC4).",
+};
+let blinkMatch = "";
+for (const btn of document.querySelectorAll(".zoom.blinks button")) {
+  btn.addEventListener("click", () => {
+    showBlinks = btn.dataset.blinks === "shown";
+    for (const b of document.querySelectorAll(".zoom.blinks button")) b.setAttribute("aria-pressed", String(b === btn));
+    $("blink-help").textContent = BLINK_HELP[btn.dataset.blinks](blinkMatch);
+  });
+}
+
+async function loadBlinks() {
+  const b = await (await fetch("/api/blinks")).json();
+  if (!b.enabled) return;
+  blinkMatch = `${Math.round(b.match * 100)}%`;
+  $("blink-tools").hidden = false;
+  $("blink-help").hidden = false;
+  $("blink-help").textContent = BLINK_HELP.removed(blinkMatch);
+}
+
+let flashTimer;
+function showBlinkCount(count, isNew) {
+  $("blink-flash").textContent = `${count} blink${count === 1 ? "" : "s"} spotted`;
+  if (!isNew) return;
+  $("blink-flash").classList.add("on");
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => $("blink-flash").classList.remove("on"), 500);
+}
 
 // ---------- Brain-wave bands ----------
 const BANDS = [
@@ -214,7 +250,8 @@ async function init() {
     ? "Synthetic EEG from BrainFlow"
     : "EEG from the PhysioNet EEG Motor Movement/Imagery Dataset (Schalk et al., 2004)";
   buffers = names.map(() => new Float32Array(rate * WINDOW_SECONDS));
-  await loadDecoder();
+  rawBuffers = names.map(() => new Float32Array(rate * WINDOW_SECONDS));
+  await Promise.all([loadDecoder(), loadBlinks()]);
   connect();
   requestAnimationFrame(draw);
 }
@@ -238,10 +275,14 @@ function connect() {
       $("conf").style.width = `${Math.round(f.guess.confidence * 100)}%`;
     }
     if (f.trial) showTrial(f.trial, f.score);
+    if (f.blinks !== undefined) showBlinkCount(f.blinks, Boolean(f.blink));
     const n = f.samples[0].length;
     const size = buffers[0].length;
     for (let i = 0; i < n; i++) {
-      for (let c = 0; c < buffers.length; c++) buffers[c][(writePos + i) % size] = f.samples[c][i];
+      for (let c = 0; c < buffers.length; c++) {
+        buffers[c][(writePos + i) % size] = f.samples[c][i];
+        rawBuffers[c][(writePos + i) % size] = (f.raw ?? f.samples)[c][i];
+      }
     }
     writePos = (writePos + n) % size;
   };
@@ -276,7 +317,7 @@ function draw() {
     ctx.fillText(t === 0 ? "now" : `${t}s`, x - (t === 0 ? 24 : 8), h - 6);
   }
 
-  buffers.forEach((buf, c) => {
+  (showBlinks ? rawBuffers : buffers).forEach((buf, c) => {
     // Centre on the average (the server's high-pass filter already removed the DC offset),
     // then auto-scale so the biggest swing in the window fills 80% of half a row.
     let mean = 0;
