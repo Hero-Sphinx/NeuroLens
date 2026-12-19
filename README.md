@@ -24,7 +24,8 @@ streams it live over a WebSocket to a web viewer. It runs with no hardware, in t
 | 3. Real EEG playback (PhysioNet Motor Movement/Imagery dataset) | ✅ |
 | 4. Motor-imagery BCI: decode imagined left vs right hand (MNE, CSP + LDA) | ✅ |
 | 5a. Blink removal with ICA | ✅ |
-| 5b. Per-electrode views | next |
+| 5b. Per-electrode views: head map, spectrum and rhythm peak | ✅ |
+| 6. Ship: demo video, portfolio, LinkedIn | next |
 
 ## How it works
 
@@ -45,6 +46,8 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► blink remo
   makes one official guess per trial, 2.5 s after the cue, and keeps score.
 - **`backend/app/blinks.py`**: `BlinkRemover`, blink removal with ICA (see below).
   `python -m app.blink_figure` draws the before/after figure.
+- **`backend/app/electrodes.py`**: where each electrode sits (10-20 system, flattened into a head map)
+  and what that part of the brain mostly does, in plain English.
 - **`backend/app/hand_areas.py`**: `HandAreaMeter`, the C3/C4 change from rest (ERD) and its per-hand averages.
 - **`backend/app/evaluate.py`**: scores the decoder on many volunteers and writes
   [`docs/decoder-results.md`](docs/decoder-results.md), plus a JSON copy the viewer reads for the
@@ -56,6 +59,11 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► blink remo
     (removes mains hum). It keeps the filter state between 40 ms chunks, so the joins are seamless.
   - `band_powers`: Welch's method over the last 2 seconds, giving each band's share of the signal
     (delta 1–4, theta 4–8, alpha 8–13, beta 13–30, gamma 30–45 Hz).
+  - `spectrum` and `rhythm_peak`: one electrode's spectrum, and its biggest rhythm. EEG is always
+    loudest at low frequencies and slopes down, so the loudest point says nothing. Instead,
+    `rhythm_peak` fits the slope on log-log axes and finds the bump that sticks up most above it
+    (at least 2×). On fake EEG over 4 seconds it finds a clear rhythm 59 times in 60, and calls pure
+    noise a rhythm about 7% of the time.
 - **`viewer/`**: the live screen. It shows:
   - 16 auto-scaled EEG traces, with the hand areas (C3, C4) highlighted;
   - the decoder test: what the volunteer is imagining vs what the decoder guesses, with a running score,
@@ -64,6 +72,9 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► blink remo
   - a C3 vs C4 meter: the change in mu + beta power from rest, live and averaged per hand, so you
     can watch the opposite side drop more (C3 in orange for the right hand, C4 in purple for the left);
   - live bars for the five brain-wave bands;
+  - an electrode close-up: tap a dot on the head map (or an electrode's name on the traces) to see
+    where it is, what that brain area does, its spectrum over the last 4 seconds, and its rhythm peak.
+    Served by `/api/electrode/{name}`;
   - a scale switch: **Auto zoom** (each row fits its own wave) or a **fixed ±50/100/200 µV** for every
     row, so a quieter wave really looks smaller.
 
@@ -176,6 +187,12 @@ They cover:
   - the API reports the cross-volunteer average next to the live volunteer's score;
   - the C3/C4 power shows which side went quiet;
   - on real data, volunteer 7 beats chance on the unseen run.
+- **Electrodes and spectrum:**
+  - odd numbers are left, even are right, z is the midline;
+  - the head map puts the nose up and the left on the left;
+  - a 10 Hz wave peaks at 10 Hz;
+  - a rhythm is found as a bump above EEG-like 1/f noise, and pure noise is almost never called a rhythm;
+  - `/api/electrode/C3` returns a spectrum and band shares, and an unknown electrode gets a 404.
 - **Blink removal**, on fake EEG with blinks placed at known times:
   - it finds the blink component;
   - it removes the blinks from a recording it wasn't fitted on (correlation with the blinks falls
@@ -209,7 +226,7 @@ They cover:
 
 One per milestone, in [`docs/screenshots/`](docs/screenshots/): week 1 (live stream), week 2 (filters
 and band power), week 3 (real EEG with labels), week 4 (the decoder, on desktop and phone), week 5
-(blink removal).
+(blink removal, electrode close-up).
 
 New to EEG? [`docs/brain-waves-cheat-sheet.pdf`](docs/brain-waves-cheat-sheet.pdf) explains what each
 wave means, in plain English.
