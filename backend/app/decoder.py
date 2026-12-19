@@ -36,9 +36,10 @@ def bandpass(x: np.ndarray, sampling_rate: int) -> np.ndarray:
     return signal.sosfiltfilt(sos, x, axis=-1)
 
 
-def cut_trials(data_uv: np.ndarray, events: list[tuple[int, str]], sampling_rate: int):
-    """Cut a 2-second slice after every left/right cue. Returns (trials, labels)."""
-    start, stop = (int(s * sampling_rate) for s in EPOCH_SECONDS)
+def cut_trials(data_uv: np.ndarray, events: list[tuple[int, str]], sampling_rate: int,
+               epoch: tuple[float, float] = EPOCH_SECONDS):
+    """Cut a slice (default 0.5-2.5 s) after every left/right cue. Returns (trials, labels)."""
+    start, stop = (int(s * sampling_rate) for s in epoch)
     trials, labels = [], []
     for onset, label in events:
         if label in CLASSES and onset + stop <= data_uv.shape[1]:
@@ -95,13 +96,13 @@ class Decoder:
         return Guess(label=str(self.model.classes_[best]), confidence=round(float(proba[best]), 3))
 
 
-def train_for_subject(subject: int = 1) -> Decoder:
+def train_for_subject(subject: int = 1, epoch: tuple[float, float] = EPOCH_SECONDS) -> Decoder:
     """Train on runs 8 and 12, test on run 4 (never seen in training)."""
     from .playback import load_physionet
 
     def trials_from(run: int):
         rec = load_physionet(subject, run)
-        return cut_trials(rec._data, rec._events, rec.info.sampling_rate), rec.info.sampling_rate
+        return cut_trials(rec._data, rec._events, rec.info.sampling_rate, epoch), rec.info.sampling_rate
 
     parts = [trials_from(r) for r in TRAIN_RUNS]
     rate = parts[0][1]
