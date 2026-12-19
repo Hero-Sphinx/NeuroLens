@@ -23,13 +23,14 @@ streams it live over a WebSocket to a web viewer. It runs with no hardware, in t
 | 2. Signal processing: filters and live band power (delta, theta, alpha, beta, gamma) | ✅ |
 | 3. Real EEG playback (PhysioNet Motor Movement/Imagery dataset) | ✅ |
 | 4. Motor-imagery BCI: decode imagined left vs right hand (MNE, CSP + LDA) | ✅ |
-| 5. Blink removal (ICA), and per-electrode views | next |
+| 5a. Blink removal with ICA | ✅ |
+| 5b. Per-electrode views | next |
 
 ## How it works
 
 ```
-BrainFlow board ──► EEGSource.read() ──► filter ──► band power ──► Hub ──► WebSocket /ws/eeg ──► browser
-                                          (pump, every 40 ms)
+BrainFlow board ──► EEGSource.read() ──► filter ──► blink removal ──► band power ──► Hub ──► WebSocket /ws/eeg ──► browser
+                                          (pump, every 40 ms)   (recordings only)
 ```
 
 - **`backend/app/eeg_source.py`**: wraps a BrainFlow board and returns only the EEG channels, in microvolts.
@@ -42,6 +43,8 @@ BrainFlow board ──► EEGSource.read() ──► filter ──► band power
   and keeps 16 electrodes over the motor cortex.
 - **`backend/app/decoder.py`**: the motor-imagery decoder (see below), plus `TrialReferee`, which
   makes one official guess per trial, 2.5 s after the cue, and keeps score.
+- **`backend/app/blinks.py`**: `BlinkRemover`, blink removal with ICA (see below).
+  `python -m app.blink_figure` draws the before/after figure.
 - **`backend/app/hand_areas.py`**: `HandAreaMeter`, the C3/C4 change from rest (ERD) and its per-hand averages.
 - **`backend/app/evaluate.py`**: scores the decoder on many volunteers and writes
   [`docs/decoder-results.md`](docs/decoder-results.md), plus a JSON copy the viewer reads for the
@@ -99,6 +102,41 @@ shows its 93% right next to the 66% average.
 30 training trials per person, there isn't enough data to tune timing reliably, so 2.5 s stays.
 Regenerate with `python -m app.sweep` from `backend/`.
 
+## Blink removal with ICA
+
+![Before and after blink removal on volunteer 7: the forehead electrodes show four blinks, and the big slow bumps they cause on Fz disappear after ICA, while C3 and C4 barely change](docs/screenshots/week-5-blink-removal.png)
+
+Every blink makes a big, slow wave that the front electrodes pick up strongly. It hides brain
+waves and inflates the slow (delta) band. NeuroLens removes it with **ICA (Independent Component
+Analysis)**:
+
+1. **Un-mix.** Every electrode hears a mix of sources: brain areas, the eyes, muscles. ICA (scikit-learn's
+   FastICA) learns how to un-mix the 16 electrode signals into 16 independent components.
+2. **Find the blink component.** The forehead electrodes Fp1 and Fp2 sit right above the eyes, so
+   they work as a "blink microphone". The component that rises and falls with them is the blinks.
+   Fp1/Fp2 are only used for this step; they aren't streamed.
+3. **Remove it and mix back.** The result is one fixed 16×16 matrix, so cleaning a live chunk is a
+   single multiplication.
+
+**Calibrate, then apply live:** like the decoder, ICA is fitted on the volunteer's other runs
+(8 and 12) and applied to the run being replayed (4), which it has never seen.
+
+**Being careful with brain signal:**
+- If no component matches the forehead closely (correlation below 0.65), nothing is removed, so
+  brain signal is never deleted on a guess. Out of volunteers 1–10, this applies to volunteers 1 and 6.
+- On the rest, the mu/beta rhythms at C3/C4, which the decoder uses, keep most of their power
+  (about 80–100%).
+- **The decoder still sees the un-cleaned signal.** Re-training on cleaned data didn't change its
+  accuracy (65% vs 67% on volunteers 1–10, within noise), because blinks are slower than the
+  8–30 Hz it listens to. So blink removal is for what you *see*: the traces, the band bars and the
+  C3/C4 meter.
+- The "blinks spotted" counter flags a blink when the blink component goes over half the height of a
+  typical blink, at most once per 0.5 s. On volunteer 7, 45 of its 48 blinks line up with big
+  forehead spikes. It is approximate: it over-counts on some volunteers (for example volunteer 9).
+
+In the viewer, **Show blinks** switches the traces back to the signal before removal, so you can
+compare.
+
 ## Run it
 
 ```bash
@@ -114,7 +152,7 @@ Open http://localhost:8765.
 To replay real EEG instead (PowerShell; on macOS/Linux use `NEUROLENS_SOURCE=physionet uvicorn ...`):
 
 ```powershell
-$env:NEUROLENS_SOURCE = "physionet"   # optional: NEUROLENS_SUBJECT (1–109, default 7), NEUROLENS_DECODER=off
+$env:NEUROLENS_SOURCE = "physionet"   # optional: NEUROLENS_SUBJECT (1–109, default 7), NEUROLENS_DECODER=off, NEUROLENS_BLINKS=off
 uvicorn app.main:app --port 8765
 ```
 
@@ -138,6 +176,15 @@ They cover:
   - the API reports the cross-volunteer average next to the live volunteer's score;
   - the C3/C4 power shows which side went quiet;
   - on real data, volunteer 7 beats chance on the unseen run.
+- **Blink removal**, on fake EEG with blinks placed at known times:
+  - it finds the blink component;
+  - it removes the blinks from a recording it wasn't fitted on (correlation with the blinks falls
+    from above 0.9 to below 0.1);
+  - it keeps a 10 Hz brain rhythm at its full size;
+  - cleaning chunk by chunk equals cleaning all at once;
+  - it counts each blink once;
+  - it removes nothing when no component matches the forehead;
+  - on real data, the stream sends both versions, and synthetic mode has no blink removal.
 - **Playback**, with a fake clock: samples come out at real speed, the recording loops, the label
   follows the recording, only imagery runs are accepted, and the real PhysioNet file loads.
 - **Signal processing**, using signals whose answer is known in advance:
@@ -161,7 +208,8 @@ They cover:
 ## Screenshots
 
 One per milestone, in [`docs/screenshots/`](docs/screenshots/): week 1 (live stream), week 2 (filters
-and band power), week 3 (real EEG with labels), week 4 (the decoder, on desktop and phone).
+and band power), week 3 (real EEG with labels), week 4 (the decoder, on desktop and phone), week 5
+(blink removal).
 
 New to EEG? [`docs/brain-waves-cheat-sheet.pdf`](docs/brain-waves-cheat-sheet.pdf) explains what each
 wave means, in plain English.
