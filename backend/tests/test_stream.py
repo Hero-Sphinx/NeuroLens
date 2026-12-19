@@ -128,3 +128,32 @@ def test_synthetic_mode_has_no_blink_removal():
         with client.websocket_connect("/ws/eeg") as ws:
             frame = ws.receive_json()
     assert "raw" not in frame
+
+
+def test_info_includes_head_map_positions():
+    with TestClient(app) as client:
+        info = client.get("/api/info").json()
+    assert set(info["positions"]) == set(info["channels"])       # every synthetic electrode is placed
+
+
+def test_electrode_close_up_has_a_spectrum_and_bands():
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/eeg") as ws:
+            for _ in range(40):                                   # about 1.6 s of frames, enough data
+                ws.receive_json()
+        d = client.get("/api/electrode/C3").json()
+        missing = client.get("/api/electrode/XX")
+    assert d["side"] == "left" and "RIGHT hand" in d["area"]
+    assert d["ready"] and len(d["freqs"]) == len(d["psd"]) > 30
+    assert abs(sum(d["bands"].values()) - 1) < 1e-3
+    assert d["peak_hz"] is None or 4 <= d["peak_hz"] <= 40
+    assert missing.status_code == 404 and "error" in missing.json()
+
+
+def test_frames_carry_band_shares_per_electrode():
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/eeg") as ws:
+            frames = [ws.receive_json() for _ in range(40)]
+    per = next(f["channel_bands"] for f in frames if "channel_bands" in f)
+    assert set(per) == {"delta", "theta", "alpha", "beta", "gamma"}
+    assert len(per["alpha"]) == 16
