@@ -78,3 +78,30 @@ def test_physionet_mode_streams_real_eeg_with_labels(monkeypatch):
     assert info["sampling_rate"] == 160 and "C3" in info["channels"]
     assert info["board"].startswith("PhysioNet")
     assert frame["marker"] in {"rest", "left", "right"}
+
+
+def test_benchmark_reads_the_cross_volunteer_average(tmp_path):
+    from app.main import load_benchmark
+    f = tmp_path / "results.json"
+    f.write_text('{"volunteers": [1, 10], "mean_test_accuracy": 0.66, "per_volunteer": []}')
+    assert load_benchmark(f) == {"volunteers": [1, 10], "mean_test_accuracy": 0.66}
+
+
+def test_benchmark_is_none_when_missing_or_broken(tmp_path):
+    from app.main import load_benchmark
+    assert load_benchmark(tmp_path / "nope.json") is None
+    (tmp_path / "bad.json").write_text("{not json")
+    assert load_benchmark(tmp_path / "bad.json") is None
+
+
+def test_decoder_api_shows_the_live_score_next_to_the_average(monkeypatch):
+    from app.playback import DATA_DIR
+    if not (DATA_DIR / "MNE-eegbci-data").exists():
+        import pytest
+        pytest.skip("PhysioNet data not downloaded")
+    monkeypatch.setenv("NEUROLENS_SOURCE", "physionet")
+    with TestClient(app) as client:
+        d = client.get("/api/decoder").json()
+    assert d["enabled"] and d["subject"] == 7
+    assert d["benchmark"]["volunteers"] == [1, 10]
+    assert 0.5 < d["benchmark"]["mean_test_accuracy"] < d["test_accuracy"]

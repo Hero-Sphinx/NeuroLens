@@ -1,0 +1,65 @@
+{
+  "method": "CSP + LDA, 8-30 Hz",
+  "train_runs": [
+    8,
+    12
+  ],
+  "test_run": 4,
+  "volunteers": [
+    1,
+    10
+  ],
+  "mean_test_accuracy": 0.66,
+  "per_volunteer": [
+    {
+      "volunteer": 1,
+      "cv_accuracy": 0.6,
+      "test_accuracy": 0.667
+    },
+    {
+      "volunteer": 2,
+      "cv_accuracy": 0.833,
+      "test_accuracy": 1.0
+    },
+    {
+      "volunteer": 3,
+      "cv_accuracy": 0.4,
+      "test_accuracy": 0.533
+    },
+    {
+      "volunteer": 4,
+      "cv_accuracy": 0.733,
+      "test_accuracy": 0.667
+    },
+    {
+      "volunteer": 5,
+      "cv_accuracy": 0.667,
+      "test_accuracy": 0.467
+    },
+    {
+      "volunteer": 6,
+      "cv_accuracy": 0.3,
+      "test_accuracy": 0.467
+    },
+    {
+      "volunteer": 7,
+      "cv_accuracy": 1.0,
+      "test_accuracy": 0.933
+    },
+    {
+      "volunteer": 8,
+      "cv_accuracy": 0.533,
+      "test_accuracy": 0.6
+    },
+    {
+      "volunteer": 9,
+      "cv_accuracy": 0.3,
+      "test_accuracy": 0.8
+    },
+    {
+      "volunteer": 10,
+      "cv_accuracy": 0.567,
+      "test_accuracy": 0.467
+    }
+  ]
+}

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -29,6 +30,7 @@ TICK_SECONDS = 0.04          # 25 updates per second: smooth to the eye, light o
 BAND_WINDOW_SECONDS = 2      # band power looks at the last 2 seconds of clean signal
 BAND_EVERY_TICKS = 6         # ...and is re-measured about 4 times a second
 VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
+BENCHMARK_FILE = Path(__file__).resolve().parents[2] / "docs" / "decoder-results.json"
 
 # Volunteer 7 is the default demo because the decoder reads them well (93% on an unseen run).
 # Across volunteers 1-10 the average is about 66%; see docs/decoder-results.md.
@@ -49,6 +51,16 @@ def make_decoder(source: EEGSource | PlaybackSource) -> Decoder | None:
     if not isinstance(source, PlaybackSource) or os.environ.get("NEUROLENS_DECODER", "on") == "off":
         return None
     return train_for_subject(int(os.environ.get("NEUROLENS_SUBJECT", DEFAULT_SUBJECT)))
+
+
+def load_benchmark(path: Path = BENCHMARK_FILE) -> dict | None:
+    """The cross-volunteer average written by app.evaluate, so the viewer can show the live
+    volunteer's score next to a typical one (one strong volunteer is not the whole story)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {"volunteers": data["volunteers"], "mean_test_accuracy": data["mean_test_accuracy"]}
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 class Hub:
@@ -161,7 +173,9 @@ async def decoder_info() -> dict:
     if d is None:
         return {"enabled": False}
     return {"enabled": True, "method": "CSP + LDA, 8-30 Hz", "train_runs": [8, 12], "test_run": TEST_RUN,
-            "cv_accuracy": round(d.cv_accuracy, 3), "test_accuracy": round(d.test_accuracy, 3)}
+            "subject": int(os.environ.get("NEUROLENS_SUBJECT", DEFAULT_SUBJECT)),
+            "cv_accuracy": round(d.cv_accuracy, 3), "test_accuracy": round(d.test_accuracy, 3),
+            "benchmark": load_benchmark()}
 
 
 @app.get("/api/info")

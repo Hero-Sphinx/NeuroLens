@@ -1,10 +1,12 @@
-"""Score the decoder on several volunteers and write docs/decoder-results.md.
+"""Score the decoder on several volunteers and write docs/decoder-results.md
+(for people) and docs/decoder-results.json (for the viewer's "average across volunteers").
 
 Run from backend/:  python -m app.evaluate            (volunteers 1-10)
                     python -m app.evaluate 1 20       (volunteers 1-20)
 """
 from __future__ import annotations
 
+import json
 import sys
 import warnings
 from pathlib import Path
@@ -12,6 +14,7 @@ from pathlib import Path
 from .decoder import TEST_RUN, TRAIN_RUNS, train_for_subject
 
 OUT = Path(__file__).resolve().parents[2] / "docs" / "decoder-results.md"
+OUT_JSON = OUT.with_suffix(".json")
 
 
 def main(first: int = 1, last: int = 10) -> None:
@@ -41,6 +44,15 @@ def main(first: int = 1, last: int = 10) -> None:
         "",
     ]
     OUT.write_text("\n".join(lines), encoding="utf-8")
+    OUT_JSON.write_text(json.dumps({
+        "method": "CSP + LDA, 8-30 Hz",
+        "train_runs": list(TRAIN_RUNS),
+        "test_run": TEST_RUN,
+        "volunteers": [first, last],
+        "mean_test_accuracy": round(mean, 3),
+        "per_volunteer": [{"volunteer": s, "cv_accuracy": round(cv, 3), "test_accuracy": round(test, 3)}
+                          for s, cv, test in rows],
+    }, indent=2) + "\n", encoding="utf-8")
     print(f"average on unseen runs: {mean:.0%}  ->  {OUT}")
 
 
