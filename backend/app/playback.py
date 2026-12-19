@@ -70,8 +70,8 @@ class PlaybackSource:
         return self._events[i][1] if i >= 0 else None
 
 
-def load_physionet(subject: int = 1, run: int = 4) -> PlaybackSource:
-    """Download (first time only, about 2.5 MB) and open one imagery recording."""
+def _open_raw(subject: int, run: int):
+    """Download (first time only, about 2.5 MB) and open one imagery recording, all 64 electrodes."""
     if run not in IMAGERY_RUNS:
         raise ValueError(f"run {run} is not a left/right imagery run; use one of {IMAGERY_RUNS}")
     import mne                                        # heavy import, only needed in playback mode
@@ -82,6 +82,18 @@ def load_physionet(subject: int = 1, run: int = 4) -> PlaybackSource:
     [path] = eegbci.load_data(subject, [run], path=DATA_DIR, update_path=False)
     raw = mne.io.read_raw_edf(path, preload=True)
     eegbci.standardize(raw)                           # "C3.." in the file becomes "C3"
+    return raw
+
+
+def load_channels(subject: int, run: int, channels: list[str]) -> tuple[np.ndarray, int]:
+    """Just the data, in µV, for the given electrodes, in that order."""
+    raw = _open_raw(subject, run)
+    return raw.get_data(picks=channels) * 1e6, int(raw.info["sfreq"])
+
+
+def load_physionet(subject: int = 1, run: int = 4) -> PlaybackSource:
+    """Open one imagery recording as a stream of the 16 motor-area electrodes."""
+    raw = _open_raw(subject, run)
     raw.pick(MOTOR_CHANNELS)
     rate = int(raw.info["sfreq"])
     events = [(int(round(a["onset"] * rate)), LABELS[a["description"]]) for a in raw.annotations]
