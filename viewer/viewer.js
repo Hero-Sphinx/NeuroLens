@@ -183,6 +183,24 @@ async function loadDecoder() {
   $("model").textContent =
     `${d.method} · trained on runs ${d.train_runs.join(" and ")}, ` +
     `scored ${Math.round(d.test_accuracy * 100)}% on run ${d.test_run}, which it never saw. Chance is 50%.`;
+  showBenchmark(d);
+}
+
+// The live volunteer next to the average one, so a strong volunteer isn't mistaken for a typical one.
+function showBenchmark(d) {
+  if (!d.benchmark) return;
+  const pct = (x) => Math.round(x * 100);
+  const [first, last] = d.benchmark.volunteers;
+  $("cmp-this-label").textContent = `Volunteer ${d.subject} (this demo)`;
+  $("cmp-this-val").textContent = `${pct(d.test_accuracy)}%`;
+  $("cmp-this").style.width = `${pct(d.test_accuracy)}%`;
+  $("cmp-avg-label").textContent = `Average, volunteers ${first}–${last}`;
+  $("cmp-avg-val").textContent = `${pct(d.benchmark.mean_test_accuracy)}%`;
+  $("cmp-avg").style.width = `${pct(d.benchmark.mean_test_accuracy)}%`;
+  $("cmp-note").textContent =
+    "Both on the unseen run; the line marks chance (50%). Some people's brain waves show " +
+    "the left/right difference clearly and some barely at all, so one volunteer is not the whole story.";
+  $("compare").hidden = false;
 }
 
 // ---------- Stream ----------

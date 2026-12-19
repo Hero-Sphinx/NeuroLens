@@ -93,6 +93,15 @@
   .dots i { width: 12px; height: 12px; border-radius: 50%; }
   .dots i.ok { background: var(--good); } .dots i.no { background: var(--bad); }
   .model { margin: 12px 0 0; font-size: 12px; color: var(--faint); }
+  /* This volunteer vs the average volunteer vs chance, on the same unseen run */
+  #compare[hidden] { display: none; }
+  #compare h3 { margin: 14px 0 2px; font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .4px; font-weight: 600; }
+  .cmp-row { display: grid; grid-template-columns: 1fr 44px; gap: 4px 10px; align-items: center; margin-top: 8px; font-size: 12px; color: var(--quiet); }
+  .cmp-row em { font: 600 13px var(--mono); color: var(--ink); font-style: normal; text-align: right; }
+  .cmp-track { grid-column: 1 / 3; position: relative; height: 8px; border-radius: 4px; background: var(--line); }
+  .cmp-track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+  .cmp-track .chance { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; background: var(--faint); }
+  #cmp-this { background: var(--accent); } #cmp-avg { background: var(--accent-2); }
 
   /* C3 vs C4: change from rest, drawn as bars growing left (quieter) or right (louder) from 0 */
   .erd-row { display: grid; grid-template-columns: 34px 1fr 56px; align-items: center; gap: 10px; margin-top: 12px; }
@@ -186,6 +195,14 @@
       </div>
       <div class="score"><b id="score">0/0</b><span id="score-pct">trials guessed right</span></div>
       <div class="dots" id="dots" aria-label="Recent trials: green right, red wrong"></div>
+      <div id="compare" hidden>
+        <h3>Is this volunteer typical?</h3>
+        <div class="cmp-row"><span id="cmp-this-label">This volunteer</span><em id="cmp-this-val">–</em>
+          <div class="cmp-track"><i id="cmp-this"></i><span class="chance"></span></div></div>
+        <div class="cmp-row"><span id="cmp-avg-label">Average volunteer</span><em id="cmp-avg-val">–</em>
+          <div class="cmp-track"><i id="cmp-avg"></i><span class="chance"></span></div></div>
+        <p class="model" id="cmp-note"></p>
+      </div>
       <p class="model" id="model"></p>
     </section>
 
