@@ -22,13 +22,15 @@ import numpy as np
 
 from .blinks import BlinkRemover, calibrate_for_subject
 from .decoder import TEST_RUN, Decoder, TrialReferee, train_for_subject
-from .dsp import StreamFilter, band_powers
+from .dsp import BANDS, StreamFilter, band_powers, rhythm_peak, spectrum
 from .eeg_source import EEGSource
+from .electrodes import describe, positions, side
 from .hand_areas import HANDS, HandAreaMeter
 from .playback import PlaybackSource, load_physionet
 
 TICK_SECONDS = 0.04          # 25 updates per second: smooth to the eye, light on the network
 BAND_WINDOW_SECONDS = 2      # band power looks at the last 2 seconds of clean signal
+CLOSEUP_SECONDS = 4          # the electrode close-up looks at 4 s: a steadier spectrum than 2 s
 BAND_EVERY_TICKS = 6         # ...and is re-measured about 4 times a second
 VIEWER_DIR = Path(__file__).resolve().parents[2] / "viewer"
 BENCHMARK_FILE = Path(__file__).resolve().parents[2] / "docs" / "decoder-results.json"
@@ -78,6 +80,7 @@ class Hub:
 
     def __init__(self) -> None:
         self.clients: set[asyncio.Queue] = set()
+        self.latest: np.ndarray | None = None   # the last few seconds of what people see, for close-ups
 
     def join(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=50)
@@ -112,6 +115,7 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
     meter = HandAreaMeter(rate) if c3 is not None and c4 is not None else None
     window = np.zeros((n, 0))             # what people see: filtered, and blink-free if available
     decoder_window = np.zeros((n, 0))     # what the decoder sees: filtered only
+    closeup = np.zeros((n, 0))            # a longer copy of what people see, for the electrode close-up
     tick = 0
     cue, cue_age, cue_counted = None, 0, False   # what the person is doing, for how many samples
     while True:
@@ -124,6 +128,8 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
         new_blink = bool(blinks and blinks.blink_in(filtered))
         blink_count += new_blink
         window = np.hstack([window, shown])[:, -rate * BAND_WINDOW_SECONDS:]
+        closeup = np.hstack([closeup, shown])[:, -rate * CLOSEUP_SECONDS:]
+        hub.latest = closeup
         decoder_window = np.hstack([decoder_window, filtered])[:, -rate * BAND_WINDOW_SECONDS:]
         tick += 1
         marker = source.marker()
@@ -156,7 +162,9 @@ async def pump(source: EEGSource | PlaybackSource, hub: Hub, decoder: Decoder | 
             frame["score"] = {"correct": referee.correct, "total": referee.total, "recent": referee.recent}
         if band_tick:
             # Average over all channels: one simple "brain state" summary for the bars.
-            frame["bands"] = {k: round(float(v.mean()), 4) for k, v in band_powers(window, rate).items()}
+            shares = band_powers(window, rate)
+            frame["bands"] = {k: round(float(v.mean()), 4) for k, v in shares.items()}
+            frame["channel_bands"] = {k: v.round(4).tolist() for k, v in shares.items()}   # per electrode
             if meter:
                 frame["motor"] = {"C3": round(float(motor_power[0]), 2), "C4": round(float(motor_power[1]), 2)}
                 change = meter.change(motor_power)
@@ -178,6 +186,7 @@ async def lifespan(app: FastAPI):
     hub = Hub()
     app.state.source, app.state.hub, app.state.decoder = source, hub, decoder
     app.state.blinks = blinks
+    app.state.positions = positions(source.info.channel_names)
     task = asyncio.create_task(pump(source, hub, decoder, blinks))
     try:
         yield
@@ -219,7 +228,30 @@ async def blinks_info() -> dict:
 @app.get("/api/info")
 async def info() -> dict:
     i = app.state.source.info
-    return {"board": i.board, "sampling_rate": i.sampling_rate, "channels": i.channel_names}
+    return {"board": i.board, "sampling_rate": i.sampling_rate, "channels": i.channel_names,
+            "positions": app.state.positions}
+
+
+@app.get("/api/electrode/{name}")
+async def electrode(name: str) -> JSONResponse:
+    """Close-up of one electrode: where it is, and its frequency spectrum over the last 4 seconds."""
+    names = app.state.source.info.channel_names
+    if name not in names:
+        return JSONResponse({"error": f"unknown electrode {name!r}"}, status_code=404)
+    out = {"name": name, "side": side(name), "area": describe(name),
+           "position": app.state.positions.get(name)}
+    window = app.state.hub.latest
+    rate = app.state.source.info.sampling_rate
+    if window is None or window.shape[1] < rate:
+        return JSONResponse({**out, "ready": False})
+    x = window[names.index(name)]
+    freqs, psd = spectrum(x, rate)
+    shares = band_powers(x[None, :], rate)
+    return JSONResponse({**out, "ready": True,
+                         "freqs": freqs.round(2).tolist(), "psd": psd.round(4).tolist(),
+                         "bands": {k: round(float(v[0]), 4) for k, v in shares.items()},
+                         "band_edges": BANDS, "peak_hz": rhythm_peak(freqs, psd),
+                         "rms_uv": round(float(np.sqrt(np.mean(x ** 2))), 2)})
 
 
 @app.websocket("/ws/eeg")
